@@ -781,8 +781,8 @@ def validate_improvement(improvement: Improvement, root: Path, apply: bool = Fal
     # Measure before
     before_content = path.read_text(encoding="utf-8")
     before_metrics = improvement.fix.measure(before_content)
-    before_failures = [f for f in _scan_python_file(failure.file, before_content)
-                       if f.category == improvement.fix.category]
+    all_before_failures = _scan_python_file(failure.file, before_content)
+    before_failures = [f for f in all_before_failures if f.category == improvement.fix.category]
     before_count = len(before_failures)
 
     if not apply:
@@ -834,16 +834,17 @@ def validate_improvement(improvement: Improvement, root: Path, apply: bool = Fal
         except SyntaxError:
             parses = False
 
-    # Check for new failures
-    new_failures = [f for f in _scan_python_file(failure.file, after_content)
-                    if f.category != improvement.fix.category]
-    new_failure_count = len(new_failures)
+    # Check for new failures: compare before/after counts for other categories
+    before_other = [f for f in all_before_failures if f.category != improvement.fix.category]
+    after_other = [f for f in _scan_python_file(failure.file, after_content)
+                   if f.category != improvement.fix.category]
+    new_failure_count = len(after_other) - len(before_other)
 
     # Validation criteria:
     # 1. Target category count dropped to 0
     # 2. File still parses (for Python)
-    # 3. No new failures introduced
-    passed = (after_count == 0 and parses and new_failure_count == 0)
+    # 3. No new failures introduced (count didn't increase)
+    passed = (after_count == 0 and parses and new_failure_count <= 0)
 
     if passed:
         # Keep the fix
