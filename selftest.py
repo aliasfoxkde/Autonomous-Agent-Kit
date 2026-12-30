@@ -56,7 +56,12 @@ elif step.startswith("Create the project"):
              "import unittest\nclass C(unittest.TestCase):\n    def test_no(self): self.fail()\n"))
 elif step.startswith("Write docs/tickets.json"):
     reqs = ["R-001","R-002","R-003"] if mode == "atomicity-bad" else ["R-001"]
-    if mode == "atomicity-bad" and not rejected:
+    if mode == "partial-delivery":
+        # Ticket names two files; the agent will only write one on the first attempt.
+        w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":reqs,
+            "files":["src/calc.py","src/util.py"],"tests":["tests/test_calc.py"],
+            "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
+    elif mode == "atomicity-bad" and not rejected:
         # Giant ticket: 5 files, 3 reqs, complexity L, long goal -> atomicity score > 16
         w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add everything","goal":"implement add subtract and multiply functions for the calculator with full error handling and edge cases","requirements":reqs,
             "files":["src/calc.py","src/extra.py","src/util.py","src/helpers.py","src/math.py"],"tests":["tests/test_calc.py"],
@@ -109,6 +114,15 @@ elif step.startswith("Make the locked"):
         import os, signal
         P("../crashed").write_text("x"); w("src/calc.py", "half written"); os.kill(os.getppid(), signal.SIGKILL); sys.exit()
     if mode == "never": body = "def add(a, b):\n    return 0\n"
+    # Partial-delivery mode: on the first attempt only src/calc.py is written, so
+    # verify_ticket_done detects the missing src/util.py and rejects. A marker file
+    # outside the worktree survives reset(start); on the retry the agent writes both
+    # named files and the ticket completes.
+    if mode == "partial-delivery":
+        if not P("../partial-done").exists():
+            P("../partial-done").write_text("x")
+        else:
+            w("src/util.py", "def helper(x):\n    return x\n")
     w("src/calc.py", body)
 elif step.startswith("Review"):
     w("docs/reviews/T-001.md", "bad\nVERDICT: CHANGES\n" if mode == "objects" else "ok\nVERDICT: PASS\n")
@@ -159,6 +173,7 @@ EXPECT = {  # mode: (exit code, text that must appear in the log)
     "apology": (0, "hollow-apology"),
     "stub-code": (0, "Forbidden text added"),
     "triage": (0, "rejected"),
+    "partial-delivery": (0, "partial delivery"),
 }
 
 
@@ -176,6 +191,44 @@ def compute_cache_key(mode):
         if p.exists():
             h.update(p.read_bytes())
     return h.hexdigest()[:16]
+
+
+def test_stack_pure():
+    """Test gates.py detect_stack pure function. Returns (ok, details)."""
+    import sys as _sys
+    _sys.path.insert(0, str(HERE))
+    from aak import gates
+    details = []
+    ok = True
+    # python stack
+    t1 = {"goal": "build a machine learning model", "requirements": [], "files": []}
+    if gates.detect_stack(t1) != "python":
+        ok = False; details.append(f"detect_stack(ml ticket): got {gates.detect_stack(t1)}, want python")
+    # rust stack
+    t2 = {"goal": "create a rust cli binary", "requirements": [], "files": []}
+    if gates.detect_stack(t2) != "rust":
+        ok = False; details.append(f"detect_stack(rust ticket): got {gates.detect_stack(t2)}, want rust")
+    # vite-react stack
+    t3 = {"goal": "build a react spa", "requirements": [], "files": []}
+    if gates.detect_stack(t3) != "vite-react":
+        ok = False; details.append(f"detect_stack(react ticket): got {gates.detect_stack(t3)}, want vite-react")
+    # no stack detected
+    t4 = {"goal": "add two numbers", "requirements": [], "files": []}
+    if gates.detect_stack(t4) is not None:
+        ok = False; details.append(f"detect_stack(plain ticket): got {gates.detect_stack(t4)}, want None")
+    # word-boundary: "ai" should not match "maintain" or "email"
+    t5 = {"goal": "maintain the email system", "requirements": [], "files": []}
+    if gates.detect_stack(t5) is not None:
+        ok = False; details.append(f"detect_stack(maintain/email): got {gates.detect_stack(t5)}, want None")
+    # stack_guidance returns text for known stack
+    g = gates.stack_guidance("python")
+    if not g or "Python" not in g:
+        ok = False; details.append(f"stack_guidance(python): got {g!r}, want text with Python")
+    # stack_guidance returns empty for unknown stack
+    g2 = gates.stack_guidance("unknown-stack")
+    if g2 != "":
+        ok = False; details.append(f"stack_guidance(unknown): got {g2!r}, want empty string")
+    return ok, "; ".join(details) if details else "all pure functions correct"
 
 
 def test_github_pure():
@@ -315,6 +368,11 @@ def main():
     print(f"{'PASS' if gh_ok else 'FAIL'} github-pure: {gh_details}")
     failed += not gh_ok
 
+    # Test stack pure functions (not a FAKE-agent scenario; runs directly)
+    st_ok, st_details = test_stack_pure()
+    print(f"{'PASS' if st_ok else 'FAIL'} stack-pure: {st_details}")
+    failed += not st_ok
+
     # Run scenarios in parallel
     with ThreadPoolExecutor(max_workers=args.parallel) as executor:
         futures = {executor.submit(run_scenario, mode, args.verbose): mode for mode in modes_to_run}
@@ -333,7 +391,7 @@ def main():
         cache.update(new_cache)
         save_cache(cache)
 
-    total = len(EXPECT) + 1  # +1 for github-pure
+    total = len(EXPECT) + 2  # +1 for github-pure, +1 for stack-pure
     print(f"{total - failed}/{total} checks behaved as expected")
     return 1 if failed else 0
 
