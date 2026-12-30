@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autonomous Agent Kit</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+        header {
+            text-align: center;
+            padding: 4rem 0;
+            color: white;
+        }
+        h1 {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        .tagline {
+            font-size: 1.5rem;
+            opacity: 0.9;
+            margin-bottom: 2rem;
+        }
+        .cta {
+            display: inline-block;
+            padding: 1rem 2rem;
+            background: white;
+            color: #667eea;
+            text-decoration: none;
+            border-radius: 8px;
+            font-weight: bold;
+            transition: transform 0.2s;
+            margin: 0.5rem;
+        }
+        .cta:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+        }
+        .features {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+            margin: 4rem 0;
+        }
+        .feature {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .feature h3 {
+            color: #667eea;
+            margin-bottom: 1rem;
+        }
+        .code-block {
+            background: #1e1e1e;
+            color: #d4d4d4;
+            padding: 1.5rem;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin: 1rem 0;
+            font-family: 'Courier New', monospace;
+        }
+        footer {
+            text-align: center;
+            padding: 2rem;
+            color: white;
+            opacity: 0.8;
+        }
+        a { color: #667eea; }
+        a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🤖 Autonomous Agent Kit</h1>
+            <p class="tagline">A build harness for local coding models</p>
+            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit" class="cta">View on GitHub</a>
+            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki" class="cta">Documentation</a>
+        </header>
+
+        <div class="features">
+            <div class="feature">
+                <h3>🎯 Deterministic Gates</h3>
+                <p>No model opinions in checks. Every step must pass deterministic gates: hygiene, claims, scope, protected files, and canaries that prove gates can fail.</p>
+            </div>
+            <div class="feature">
+                <h3>🔄 Learning System</h3>
+                <p>Learns from every run. Post-mortem lessons, success patterns, domain detection, and loop/spiral protection. All deterministic: observed events and fixed responses.</p>
+            </div>
+            <div class="feature">
+                <h3>🛡️ Red Team Harness</h3>
+                <p>Adversarial system that attacks its own gates to find evasions. 31 attack strategies, 9 defenses, hill-climbing to close gaps.</p>
+            </div>
+            <div class="feature">
+                <h3>🐳 Docker Ready</h3>
+                <p>Multi-stage Docker build with Python 3.11, git, ripgrep, and Rust accelerator. Run in containers or VMs for isolation.</p>
+            </div>
+            <div class="feature">
+                <h3>🔌 API & MCP</h3>
+                <p>HTTP API for remote control. MCP server for integration with AI tools. JSON-RPC 2.0 over stdin/stdout.</p>
+            </div>
+            <div class="feature">
+                <h3>📚 Skills & Personas</h3>
+                <p>Markdown-based skills guide the agent through tasks. Personas inject domain-specific guidance (backend, frontend, data, security).</p>
+            </div>
+        </div>
+
+        <div class="feature">
+            <h3>🚀 Quick Start</h3>
+            <div class="code-block">
+git clone https://github.com/aliasfoxkde/Autonomous-Agent-Kit.git<br>
+cd Autonomous-Agent-Kit<br>
+pip install -e .<br>
+aak init myapp --github<br>
+cd myapp<br>
+aak run
+            </div>
+        </div>
+
+        <div class="feature">
+            <h3>📖 Build Flow</h3>
+            <div class="code-block">
+grill (you answer) → research → spec → design → scaffold → tickets → escalate<br>
+→ per ticket: think → failing tests → implement → gates → review → commit<br>
+→ audit → postmortem → REPORT.md
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        <p>AAK is open source and available under the MIT License.</p>
+        <p>
+            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit">GitHub</a> ·
+            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki">Wiki</a> ·
+            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues">Issues</a>
+        </p>
+    </footer>
+</body>
+</html>

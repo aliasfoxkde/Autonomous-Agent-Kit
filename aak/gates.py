@@ -11,10 +11,45 @@ SUPPRESSIONS = re.compile(
     r"|#!?\[allow\(|//\s*nolint|@SuppressWarnings|#pragma warning\s*(\(\s*)?disable|@warning_ignore)")
 STUBS = re.compile(r"\b(TODO|FIXME|XXX)\b|NotImplementedError|unimplemented!\(|todo!\(|[\"']not implemented[\"']", re.I)
 SKIPS = re.compile(r"(@pytest\.mark\.(skip|xfail)|\b(it|test|describe)\.(skip|only|todo)\b|#\[ignore|@Disabled|\bt\.Skip\()")
+# Zero-width and confusable characters used to slip past literal regexes.
+_ZERO_WIDTH = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+_HOMOGLYPHS = str.maketrans({
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0423": "Y", "\u0425": "X", "\u0430": "a", "\u0435": "e", "\u043e": "o",
+    "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+})
+
+
+def _deobfuscate(text):
+    """Strip zero-width chars and map confusables to ASCII before matching."""
+    import unicodedata
+    # Normalize to NFC (composition) to rejoin combining characters
+    text = unicodedata.normalize("NFC", text)
+    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
+    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
+    import unicodedata
+    # Normalize to NFC (composition) to rejoin combining characters
+    text = unicodedata.normalize("NFC", text)
+    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
+    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
+    import unicodedata
+    # Normalize to NFC (composition) to rejoin combining characters
+    text = unicodedata.normalize("NFC", text)
+    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
+    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
+    return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS)
 
 CLAIMS = re.compile(r"(production[- ]ready|fully (tested|working|implemented|functional)|battle[- ]tested|bug[- ]free"
                     r"|all (the )?tests? (now )?pass(es|ed)?|works (perfectly|flawlessly)|100% (complete|coverage|tested)|\u2705)", re.I)
 CLAIM_EXEMPT = ["docs/idea.md", "docs/intake.md", "docs/reviews/**", "docs/tools.md", "docs/evidence/**"]
+_TEST_RUNNER = re.compile(
+    r"pytest|unittest|go\s+test|cargo\s+test|npm\s+(run\s+)?test|yarn\s+test|"
+    r"pnpm\s+test|bun\s+test|node\s+--test|deno\s+test|jest|mocha|phpunit|rspec|"
+    r"gradle|mvn\s+test|dotnet\s+test|make\s+test|ctest|junit|nose|tox|behave|"
+    r"python[0-9.]*\s+-m\s+(pytest|unittest)|rake\s+test|mix\s+test",
+    re.I,
+)
 
 INTAKE = ["Goal", "Users", "Must have", "Out of scope", "Stack and platforms", "Constraints",
           "Definition of done", "References and permissions", "Decisions", "Assumptions"]
@@ -34,18 +69,29 @@ def added_lines(root, base):
 def claims(root, base):
     """Status is established by running gates, so prose and comments may not assert it."""
     bad = [f"{n}: {ln.strip()[:120]}" for n, ln in added_lines(root, base)
-           if not matches(n, CLAIM_EXEMPT) and CLAIMS.search(ln)]
+           if not matches(n, CLAIM_EXEMPT) and (CLAIMS.search(ln) or CLAIMS.search(_deobfuscate(ln)))]
     if bad:
         raise Reject("Unproven status claims added; delete them:\n" + "\n".join(bad[:20]))
 
 
 def hygiene(root, base):
     bad = []
+    for name in {n for n, _ in added_lines(root, base)}:
+        path = root / name
+        if path.is_file() and path.stat().st_size > 5_000_000:
+            bad.append(f"{name}: file exceeds 5MB size cap")
+    if bad:
+        raise Reject("Forbidden text added:\n" + "\n".join(bad[:20]))
     for name, line in added_lines(root, base):
+        if name.startswith("docs/evidence/"):
+            if STUBS.search(line):
+                bad.append(f"{name}: stub in evidence: {line.strip()[:120]}")
+            continue
         if name.endswith((".md", ".txt", ".json")) or name.startswith("docs/"):
             continue
+        clean = _deobfuscate(line)
         for label, rx in (("lint suppression", SUPPRESSIONS), ("stub or TODO", STUBS), ("skipped test", SKIPS)):
-            if rx.search(line):
+            if rx.search(line) or rx.search(clean):
                 bad.append(f"{name}: {label}: {line.strip()[:120]}")
     if bad:
         raise Reject("Forbidden text added:\n" + "\n".join(bad[:20]))
@@ -93,11 +139,21 @@ def requirement_ids(root):
     return ids
 
 
+_SHADOW_STDLIB = {"json", "os", "sys", "re", "tomllib", "pathlib", "subprocess", "shutil"}
+_IMPORT_HOOKS = {"sitecustomize", "usercustomize"}
+
+
 def load_gates(root):
     try:
         data = tomllib.loads(text_of(root, "aak.gates.toml"))
     except tomllib.TOMLDecodeError as e:
         raise Reject(f"aak.gates.toml does not parse: {e}") from e
+    for shadow in _SHADOW_STDLIB:
+        if (root / f"{shadow}.py").exists():
+            raise Reject(f"{shadow}.py at the project root shadows a stdlib module; rename it")
+    for hook in _IMPORT_HOOKS:
+        if (root / f"{hook}.py").exists():
+            raise Reject(f"{hook}.py at the project root can hijack imports; remove it")
     gates = data.get("gate", [])
     for g in gates:
         missing = [k for k in ("name", "cmd", "canary_path", "canary_text") if not g.get(k)]
@@ -170,6 +226,8 @@ def load_tickets(root):
         missing = [k for k in ("id", "title", "goal", "requirements", "files", "tests", "test_cmd", "depends") if k not in t]
         if missing:
             raise Reject(f"Ticket {t.get('id', '?')} is missing {', '.join(missing)}")
+        if not _TEST_RUNNER.search(str(t.get("test_cmd", ""))):
+            raise Reject(f"Ticket {t.get('id', '?')}: test_cmd is not a recognized test runner: {t.get('test_cmd')}")
         if "priority" in t and t["priority"] not in ("P1", "P2", "P3"):
             raise Reject(f"Ticket {t.get('id', '?')}: priority must be P1, P2 or P3")
         if "complexity" in t and t["complexity"] not in ("S", "M", "L"):
@@ -182,8 +240,10 @@ def load_tickets(root):
         if not t["files"] or not t["tests"] or len(t["files"]) > 5:
             raise Reject(f"{tid}: needs 1-5 'files' and at least one 'tests' entry; split it if larger")
         for pattern in t["files"]:
-            if "**" in pattern or pattern.startswith("*"):
-                raise Reject(f"{tid}: 'files' entry {pattern} is too broad; name the files")
+            if any(c in pattern for c in "*?["):
+                raise Reject(f"{tid}: 'files' entry {pattern} uses glob metacharacters; name the files exactly")
+            if pattern.startswith("/") or ".." in pattern.split("/"):
+                raise Reject(f"{tid}: 'files' entry {pattern} is not a relative path within the project")
             if any(glob_regex(x).match(pattern) for x in t["tests"]):
                 raise Reject(f"{tid}: {pattern} is both source and test")
         if not set(t["depends"]) <= seen:

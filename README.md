@@ -79,6 +79,44 @@ aak run                # interview, then unattended. Exit the agent when the int
 | `aak doctor` | list tools on this machine into `docs/tools.md` |
 | `aak install` | install `skills/` and `personas/` into `~/.agents/` for your agent |
 | `aak gates` | run the project's gates and canaries once |
+| `aak serve [--host HOST] [--port PORT]` | start HTTP API server for remote control |
+| `aak mcp` | start MCP server (JSON-RPC over stdin/stdout) |
+
+## API and MCP
+
+The kit exposes its state and operations via HTTP API and MCP (Model Context Protocol).
+
+**HTTP API** (`aak serve`):
+```bash
+aak serve --port 8765
+curl http://localhost:8765/api/status
+curl http://localhost:8765/api/tickets
+curl -X POST http://localhost:8765/api/retry -d '{"ticket_id": "T-004"}'
+```
+
+Endpoints: `/api/status`, `/api/tickets`, `/api/tickets/<id>`, `/api/triage`, `/api/events`, `/api/health`.
+
+**MCP Server** (`aak mcp`):
+```bash
+echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' | aak mcp
+```
+
+Tools: `status`, `tickets`, `retry`, `triage`, `events`.
+
+## Docker
+
+Build and run in a container:
+```bash
+docker build -t aak .
+docker run -v $(pwd)/projects:/app/projects aak python aak.py run
+```
+
+Or use Docker Compose:
+```bash
+docker compose up
+```
+
+The image includes Python 3.11, git, ripgrep, and the Rust accelerator.
 
 ## Escalation: delusional goals, locked invariants
 
@@ -163,6 +201,18 @@ The harness learns from every run and adapts its guidance:
 * **Blocker retry**: before blocking a ticket, the driver retries once with lessons from the post-mortem injected. This gives the agent a chance to learn from its failures.
 
 All learning is deterministic: no model opinions, only observed events and fixed responses.
+
+## Red Team: adversarial harness
+
+The kit includes a red-team adversarial system that attacks its own gates to find evasions, then hardens them. Run the hill-climb:
+
+```bash
+python3 -m redteam.run --iterate 3 --apply
+```
+
+This runs 31 attack strategies across 12 classes (unicode normalization, path traversal, config injection, markdown/code blocks, import hooks, etc.), applies 9 defenses, and reports which gaps remain open. The harness is deterministic: every attack is a fixed mutation, every defense is an exact-text patch.
+
+See `docs/redteam.md` for methodology and `skills/redteam/SKILL.md` for the skill contract.
 
 ## Changing it
 
