@@ -1,69 +1,103 @@
-"""Python wrapper for Rust accelerator.
+"""Python wrapper for the Rust accelerator.
 
-Attempts to load the Rust accelerator for performance-critical operations.
-Falls back to Python implementations if the Rust library is not available.
+Loads the Rust cdylib when it has been built (``cargo build --release`` in
+``rust-accelerator/``) and exposes its hot-path functions through ctypes.
+Every function returns ``None`` when the library is absent or a call fails,
+so callers fall back to the pure-Python implementations in ``gates``,
+``insight`` and ``decision``. The harness never depends on the accelerator.
+
+The Rust side returns JSON strings that must be freed with
+``aak_accelerator_free``; this module frees them after parsing.
 """
 import ctypes
-import os
+import json
 import pathlib
-from typing import List, Optional
+from typing import Optional
 
-# Try to load the Rust accelerator
-_RUST_LIB = None
-_RUST_LIB_PATH = pathlib.Path(__file__).parent.parent / "rust-accelerator" / "target" / "release" / "libaak_accelerator.so"
+_LIB_PATH = pathlib.Path(__file__).resolve().parent.parent / "rust-accelerator" / "target" / "release" / "libaak_accelerator.so"
 
-if _RUST_LIB_PATH.exists():
+_LIB = None
+if _LIB_PATH.exists():
     try:
-        _RUST_LIB = ctypes.CDLL(str(_RUST_LIB_PATH))
+        _LIB = ctypes.CDLL(str(_LIB_PATH))
+        _LIB.aak_accelerator_free.argtypes = [ctypes.c_void_p]
+        _LIB.aak_accelerator_free.restype = None
     except OSError:
-        pass
+        _LIB = None
 
 
-def detect_stubs_rust(code: str) -> Optional[List[dict]]:
-    """Detect stub patterns using Rust accelerator. Returns None if not available."""
-    if not _RUST_LIB:
+def _call_json(fn_name: str, *args) -> Optional[str]:
+    """Call a Rust JSON-returning function; free and return the result."""
+    if _LIB is None:
         return None
-    
-    # For now, fall back to Python implementation
-    # TODO: Implement FFI bindings when needed
-    return None
-
-
-def detect_laziness_rust(code: str) -> Optional[List[dict]]:
-    """Detect laziness patterns using Rust accelerator. Returns None if not available."""
-    if not _RUST_LIB:
+    fn = getattr(_LIB, fn_name, None)
+    if fn is None:
         return None
-    
-    # For now, fall back to Python implementation
-    # TODO: Implement FFI bindings when needed
-    return None
+    fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    fn.restype = ctypes.c_void_p
+    raw = fn(*args)
+    if not raw:
+        return None
+    try:
+        return ctypes.cast(raw, ctypes.c_char_p).value.decode("utf-8")
+    finally:
+        _LIB.aak_accelerator_free(raw)
+
+
+def _call_bool(fn_name: str, text: str) -> Optional[bool]:
+    if _LIB is None:
+        return None
+    fn = getattr(_LIB, fn_name, None)
+    if fn is None:
+        return None
+    fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    fn.restype = ctypes.c_bool
+    data = text.encode("utf-8")
+    return bool(fn(data, len(data)))
+
+
+def detect_stubs_rust(code: str) -> Optional[list]:
+    """Stub violations from Rust as [{'line': int, 'description': str}]; None if unavailable."""
+    data = code.encode("utf-8")
+    raw = _call_json("aak_detect_stubs_json", data, len(data))
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def detect_laziness_rust(code: str) -> Optional[list]:
+    """Laziness violations from Rust; None if unavailable."""
+    data = code.encode("utf-8")
+    raw = _call_json("aak_detect_laziness_json", data, len(data))
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
 
 
 def detect_apology_rust(text: str) -> Optional[bool]:
-    """Detect apology signals using Rust accelerator. Returns None if not available."""
-    if not _RUST_LIB:
-        return None
-    
-    # For now, fall back to Python implementation
-    # TODO: Implement FFI bindings when needed
-    return None
+    """Apology signal from Rust; None if unavailable."""
+    return _call_bool("aak_detect_apology", text)
 
 
 def detect_frustration_rust(text: str) -> Optional[bool]:
-    """Detect frustration signals using Rust accelerator. Returns None if not available."""
-    if not _RUST_LIB:
-        return None
-    
-    # For now, fall back to Python implementation
-    # TODO: Implement FFI bindings when needed
-    return None
+    """Frustration signal from Rust; None if unavailable."""
+    return _call_bool("aak_detect_frustration", text)
 
 
 def atomicity_score_rust(files_count: int, requirements_count: int, goal_words: int, complexity: str) -> Optional[float]:
-    """Calculate atomicity score using Rust accelerator. Returns None if not available."""
-    if not _RUST_LIB:
+    """Atomicity score from Rust; None if unavailable."""
+    if _LIB is None:
         return None
-    
-    # For now, fall back to Python implementation
-    # TODO: Implement FFI bindings when needed
-    return None
+    fn = getattr(_LIB, "aak_atomicity_score", None)
+    if fn is None:
+        return None
+    fn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+    fn.restype = ctypes.c_double
+    data = complexity.encode("utf-8")
+    return float(fn(files_count, requirements_count, goal_words, data, len(data)))

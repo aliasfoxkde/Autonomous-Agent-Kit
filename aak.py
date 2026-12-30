@@ -5,7 +5,7 @@ import sys
 if sys.version_info < (3, 11):
     sys.exit("Python 3.11 or newer is required.")
 
-from aak.cli import main  # noqa: E402
+from aak.cli import main
 
 if __name__ == "__main__":
     sys.exit(main())

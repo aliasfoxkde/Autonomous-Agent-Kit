@@ -106,6 +106,62 @@ pub fn atomicity_score(files_count: usize, requirements_count: usize, goal_words
     (complexity_points * 1.5)
 }
 
+// ---------- C FFI ----------
+// Every JSON-returning function allocates a CString that the caller must free
+// with `aak_accelerator_free`. Bool/double functions return by value.
+
+/// Serialize stub violations to a JSON string the caller must free.
+#[no_mangle]
+pub extern "C" fn aak_detect_stubs_json(code_ptr: *const u8, code_len: usize) -> *mut std::ffi::c_char {
+    let code = unsafe { std::slice::from_raw_parts(code_ptr, code_len) };
+    let code_str = std::str::from_utf8(code).unwrap_or("");
+    let violations = detect_stubs(code_str);
+    let json = serde_json::to_string(&violations).unwrap_or_else(|_| "[]".to_string());
+    std::ffi::CString::new(json).unwrap_or_else(|_| std::ffi::CString::new("[]").unwrap()).into_raw()
+}
+
+/// Serialize laziness violations to a JSON string the caller must free.
+#[no_mangle]
+pub extern "C" fn aak_detect_laziness_json(code_ptr: *const u8, code_len: usize) -> *mut std::ffi::c_char {
+    let code = unsafe { std::slice::from_raw_parts(code_ptr, code_len) };
+    let code_str = std::str::from_utf8(code).unwrap_or("");
+    let violations = detect_laziness(code_str);
+    let json = serde_json::to_string(&violations).unwrap_or_else(|_| "[]".to_string());
+    std::ffi::CString::new(json).unwrap_or_else(|_| std::ffi::CString::new("[]").unwrap()).into_raw()
+}
+
+/// Detect apology signals; returns true when found.
+#[no_mangle]
+pub extern "C" fn aak_detect_apology(text_ptr: *const u8, text_len: usize) -> bool {
+    let text = unsafe { std::slice::from_raw_parts(text_ptr, text_len) };
+    let text_str = std::str::from_utf8(text).unwrap_or("");
+    detect_apology(text_str)
+}
+
+/// Detect frustration signals; returns true when found.
+#[no_mangle]
+pub extern "C" fn aak_detect_frustration(text_ptr: *const u8, text_len: usize) -> bool {
+    let text = unsafe { std::slice::from_raw_parts(text_ptr, text_len) };
+    let text_str = std::str::from_utf8(text).unwrap_or("");
+    detect_frustration(text_str)
+}
+
+/// Calculate atomicity score.
+#[no_mangle]
+pub extern "C" fn aak_atomicity_score(files: i32, reqs: i32, words: i32, complexity_ptr: *const u8, complexity_len: usize) -> f64 {
+    let complexity = unsafe { std::slice::from_raw_parts(complexity_ptr, complexity_len) };
+    let complexity_str = std::str::from_utf8(complexity).unwrap_or("M");
+    atomicity_score(files as usize, reqs as usize, words as usize, complexity_str)
+}
+
+/// Free a CString returned by one of the JSON functions.
+#[no_mangle]
+pub unsafe extern "C" fn aak_accelerator_free(ptr: *mut std::ffi::c_char) {
+    if !ptr.is_null() {
+        drop(std::ffi::CString::from_raw(ptr));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,8 +1,9 @@
 """Command-line interface for the Autonomous Agent Kit.
 
-Commands: init, run, status, retry, doctor, install, gates.
+Commands: init, run, status, retry, doctor, install, gates, github.
 `init` scaffolds a new project from this kit (optionally creating a GitHub
-repo); `run` drives the build; the rest inspect or support it.
+repo); `run` drives the build; `github` manages repo/branch/PR/release ops;
+the rest inspect or support it.
 """
 import argparse
 import os
@@ -14,11 +15,13 @@ import sys
 from .core import git
 from .engine import Engine
 
-TOOLS = {"git": "version control", "rg": "fast code search", "node": "needed for npx tools", "npx": "REA, jscpd",
+TOOLS = {"git": "version control", "rg": "fast code search", "node": "needed for npx tools", "npx": "REA, jscpd, sculta-3d",
          "semgrep": "pattern lint", "gitleaks": "secret scan", "jadx": "Android/Java decompiler",
          "analyzeHeadless": "Ghidra headless", "idat64": "IDA batch mode", "idat": "IDA batch mode",
          "hopper": "Hopper disassembler", "ghidraRun": "Ghidra GUI launcher",
-         "rizin": "binary analysis", "gdb": "debugger", "docker": "sandboxing", "gh": "GitHub repo creation"}
+         "rizin": "binary analysis", "gdb": "debugger", "docker": "container runtime",
+         "bwrap": "sandboxed command execution", "lightpanda": "headless browser for extraction",
+         "tesseract": "OCR for screenshots", "gh": "GitHub repo creation"}
 
 
 def kit_root():
@@ -160,6 +163,107 @@ def cmd_gates(args):
     return 0
 
 
+def cmd_github(args):
+    from . import github
+    root = pathlib.Path(args.path or ".").resolve()
+    if not github.gh_available():
+        print("gh CLI not found; GitHub operations unavailable")
+        return 1
+    if not github.gh_auth_ok():
+        print("gh not authenticated; run `gh auth login` first")
+        return 1
+    action = args.action
+    if action == "status":
+        slug = github.ensure_repo(root)
+        print(f"repo: {slug or 'unknown'}")
+        code, out = github._git(root, "rev-parse", "--abbrev-ref", "HEAD")
+        branch = out.strip() if code == 0 else "?"
+        print(f"branch: {branch}")
+        code, out = github._git(root, "rev-list", "--count", "HEAD")
+        print(f"commits: {out.strip() if code == 0 else '?'}")
+        return 0
+    if action == "cleanup":
+        slug = github.ensure_repo(root)
+        if not slug:
+            print("could not determine repo slug")
+            return 1
+        actions = github.cleanup_merged_branches(root, slug)
+        actions += github.cleanup_stale_prs(root, days=args.days)
+        for a in actions:
+            print(a)
+        print(f"cleanup: {len(actions)} actions taken")
+        return 0
+    if action == "release":
+        slug = github.ensure_repo(root)
+        if not slug:
+            print("could not determine repo slug")
+            return 1
+        tag = args.tag or github.next_tag(root)
+        ok, msg = github.create_release(root, tag)
+        print(msg)
+        return 0 if ok else 1
+    if action == "extract":
+        commits = github.extract_commits(root)
+        for c in commits[:20]:
+            print(f"{c['hash'][:8]} {c['date'][:10]} {c['subject']}")
+        print(f"extracted {len(commits)} commits")
+        return 0
+    if action == "cherry-pick":
+        if not args.commit:
+            print("--commit is required for cherry-pick")
+            return 1
+        ok, msg = github.cherry_pick(root, args.commit)
+        print(msg)
+        return 0 if ok else 1
+    if action == "merge-gate":
+        if not args.pr:
+            print("--pr is required for merge-gate")
+            return 1
+        ready, reasons = github.merge_gate(root, args.pr)
+        if ready:
+            print(f"PR #{args.pr}: READY to merge")
+        else:
+            print(f"PR #{args.pr}: NOT ready")
+            for r in reasons:
+                print(f"  - {r}")
+        return 0 if ready else 1
+    if action == "babysit":
+        if not args.pr:
+            print("--pr is required for babysit")
+            return 1
+        code = github.babysit_pr(root, args.pr, interval=args.interval, timeout=args.timeout)
+        print({0: "ready to merge", 1: "needs action", 2: "bad input"}[code])
+        return code
+    return 2
+
+
+def cmd_tools(args):
+    """Check availability of the extended tooling modules and declared integrations."""
+    from . import browser, model3d, sandbox, vision
+    checks = [
+        ("sandbox (bwrap)", sandbox.sandbox_available()),
+        ("browser (lightpanda)", browser.browser_available()),
+        ("vision (tesseract OCR)", vision.ocr_available()),
+        ("3D model (sculta via npx)", model3d.model3d_available()),
+    ]
+    for name, ok in checks:
+        print(f"{'OK ' if ok else '--'} {name}")
+    # Report declared integrations and their fallbacks.
+    reg = pathlib.Path(__file__).resolve().parent.parent / "integrations.toml"
+    if reg.is_file():
+        import tomllib
+        try:
+            data = tomllib.loads(reg.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError:
+            data = {}
+        for name, entry in sorted(data.items()):
+            if not isinstance(entry, dict):
+                continue
+            caps = ", ".join(entry.get("capabilities", []))
+            print(f"~~ {name}: {caps} (fallback: {entry.get('fallback', 'kit gates')})")
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(prog="aak", description="Autonomous Agent Kit: drive a local model through a "
@@ -183,6 +287,21 @@ def main(argv=None):
     p_inst.add_argument("--personas-dir")
     p_gates = sub.add_parser("gates", help="run the project's gates and canaries once")
     p_gates.add_argument("--path", help="project directory (default: cwd)")
+    p_gh = sub.add_parser("github", help="GitHub operations: status, cleanup, release, extract, cherry-pick, merge-gate, babysit")
+    p_gh.add_argument("action", choices=["status", "cleanup", "release", "extract", "cherry-pick", "merge-gate", "babysit"],
+                      help="status: repo/PR/branch state; cleanup: delete merged branches + close stale PRs; "
+                           "release: create a release from the next tag; extract: list commits; "
+                           "cherry-pick: cherry-pick a commit (needs --commit); "
+                           "merge-gate: check if a PR is ready to merge (needs --pr); "
+                           "babysit: watch a PR until ready or action needed (needs --pr)")
+    p_gh.add_argument("--path", help="project directory (default: cwd)")
+    p_gh.add_argument("--commit", help="commit hash for cherry-pick")
+    p_gh.add_argument("--tag", help="tag for release (default: computed next tag)")
+    p_gh.add_argument("--days", type=int, default=30, help="stale PR threshold in days (default: 30)")
+    p_gh.add_argument("--pr", type=int, help="PR number for merge-gate/babysit")
+    p_gh.add_argument("--interval", type=int, default=60, help="babysit poll interval in seconds (default: 60)")
+    p_gh.add_argument("--timeout", type=int, default=3600, help="babysit timeout in seconds (default: 3600)")
+    sub.add_parser("tools", help="check availability of extended tooling (sandbox, browser, vision, 3D)")
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -192,6 +311,10 @@ def main(argv=None):
         return cmd_install(args)
     if command == "gates":
         return cmd_gates(args)
+    if command == "github":
+        return cmd_github(args)
+    if command == "tools":
+        return cmd_tools(args)
 
     root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
     if command == "doctor":
