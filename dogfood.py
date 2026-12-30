@@ -24,6 +24,13 @@ META_FILES = {
     "rust-accelerator/src/lib.rs",  # defines Rust patterns, test fixtures
     "selftest.py",        # test fixtures with intentional stubs
     "dogfood.py",         # this script: references pattern names in its own logic
+    # redteam/ is meta-code: attack fixtures and defense patch anchors that
+    # embed the gate regexes and forbidden tokens on purpose.
+    "redteam/harness.py",
+    "redteam/strategies.py",
+    "redteam/defend.py",
+    "redteam/ledger.py",
+    "redteam/run.py",
 }
 
 # Directories to skip entirely.
