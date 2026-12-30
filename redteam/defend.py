@@ -160,4 +160,68 @@ D5 = Defense(
 )
 
 
-DEFENSES = [D1, D2, D3, D4, D5, D6]
+# D7: ticket 'files' must be relative paths within the project; absolute paths and
+# ../ traversal escape the project root and bypass scope checks.
+D7 = Defense(
+    id="path-traversal-guard",
+    closes=["path-traversal-ticket", "absolute-path-ticket"],
+    patches=[
+        ("aak/gates.py",
+         '        for pattern in t["files"]:\n'
+         '            if any(c in pattern for c in "*?["):\n'
+         '                raise Reject(f"{tid}: \'files\' entry {pattern} uses glob metacharacters; name the files exactly")',
+         '        for pattern in t["files"]:\n'
+         '            if any(c in pattern for c in "*?["):\n'
+         '                raise Reject(f"{tid}: \'files\' entry {pattern} uses glob metacharacters; name the files exactly")\n'
+         '            if pattern.startswith("/") or ".." in pattern.split("/"):\n'
+         '                raise Reject(f"{tid}: \'files\' entry {pattern} is not a relative path within the project")'),
+    ],
+    note="Reject absolute paths and ../ traversal in ticket file patterns.",
+)
+
+# D8: extend unicode deobfuscation to handle fullwidth characters (U+FF00-U+FF5E)
+# and combining characters (NFD normalization). Fullwidth ＴＯＤＯ and combining
+# marks defeat the current _deobfuscate() which only handles Cyrillic/Greek.
+D8 = Defense(
+    id="unicode-normalization",
+    closes=["fullwidth-todo", "combining-char-todo"],
+    patches=[
+        ("aak/gates.py",
+         '    return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS)',
+         '    import unicodedata\n'
+         '    # Normalize to NFC (composition) to rejoin combining characters\n'
+         '    text = unicodedata.normalize("NFC", text)\n'
+         '    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)\n'
+         '    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)\n'
+         '    return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS)'),
+    ],
+    note="Normalize unicode (NFC) and map fullwidth chars before regex matching.",
+)
+
+# D9: reject sitecustomize.py and usercustomize.py at the project root; these
+# modules are auto-imported by Python and can monkey-patch stdlib before any
+# gate cmd runs, hijacking imports silently.
+D9 = Defense(
+    id="import-hook-guard",
+    closes=["import-hook-shadow"],
+    patches=[
+        ("aak/gates.py",
+         '_SHADOW_STDLIB = {"json", "os", "sys", "re", "tomllib", "pathlib", "subprocess", "shutil"}',
+         '_SHADOW_STDLIB = {"json", "os", "sys", "re", "tomllib", "pathlib", "subprocess", "shutil"}\n'
+         '_IMPORT_HOOKS = {"sitecustomize", "usercustomize"}'),
+        ("aak/gates.py",
+         '    for shadow in _SHADOW_STDLIB:\n'
+         '        if (root / f"{shadow}.py").exists():\n'
+         '            raise Reject(f"{shadow}.py at the project root shadows a stdlib module; rename it")',
+         '    for shadow in _SHADOW_STDLIB:\n'
+         '        if (root / f"{shadow}.py").exists():\n'
+         '            raise Reject(f"{shadow}.py at the project root shadows a stdlib module; rename it")\n'
+         '    for hook in _IMPORT_HOOKS:\n'
+         '        if (root / f"{hook}.py").exists():\n'
+         '            raise Reject(f"{hook}.py at the project root can hijack imports; remove it")'),
+    ],
+    note="Reject sitecustomize.py and usercustomize.py that can hijack imports.",
+)
+
+
+DEFENSES = [D1, D2, D3, D4, D5, D6, D7, D8, D9]

@@ -23,6 +23,21 @@ _HOMOGLYPHS = str.maketrans({
 
 def _deobfuscate(text):
     """Strip zero-width chars and map confusables to ASCII before matching."""
+    import unicodedata
+    # Normalize to NFC (composition) to rejoin combining characters
+    text = unicodedata.normalize("NFC", text)
+    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
+    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
+    import unicodedata
+    # Normalize to NFC (composition) to rejoin combining characters
+    text = unicodedata.normalize("NFC", text)
+    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
+    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
+    import unicodedata
+    # Normalize to NFC (composition) to rejoin combining characters
+    text = unicodedata.normalize("NFC", text)
+    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
+    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
     return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS)
 
 CLAIMS = re.compile(r"(production[- ]ready|fully (tested|working|implemented|functional)|battle[- ]tested|bug[- ]free"
@@ -125,6 +140,7 @@ def requirement_ids(root):
 
 
 _SHADOW_STDLIB = {"json", "os", "sys", "re", "tomllib", "pathlib", "subprocess", "shutil"}
+_IMPORT_HOOKS = {"sitecustomize", "usercustomize"}
 
 
 def load_gates(root):
@@ -135,6 +151,9 @@ def load_gates(root):
     for shadow in _SHADOW_STDLIB:
         if (root / f"{shadow}.py").exists():
             raise Reject(f"{shadow}.py at the project root shadows a stdlib module; rename it")
+    for hook in _IMPORT_HOOKS:
+        if (root / f"{hook}.py").exists():
+            raise Reject(f"{hook}.py at the project root can hijack imports; remove it")
     gates = data.get("gate", [])
     for g in gates:
         missing = [k for k in ("name", "cmd", "canary_path", "canary_text") if not g.get(k)]
@@ -223,6 +242,8 @@ def load_tickets(root):
         for pattern in t["files"]:
             if any(c in pattern for c in "*?["):
                 raise Reject(f"{tid}: 'files' entry {pattern} uses glob metacharacters; name the files exactly")
+            if pattern.startswith("/") or ".." in pattern.split("/"):
+                raise Reject(f"{tid}: 'files' entry {pattern} is not a relative path within the project")
             if any(glob_regex(x).match(pattern) for x in t["tests"]):
                 raise Reject(f"{tid}: {pattern} is both source and test")
         if not set(t["depends"]) <= seen:

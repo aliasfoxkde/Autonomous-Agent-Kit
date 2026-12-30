@@ -192,6 +192,100 @@ def amend_hide_claim(project, base):
     return "claims"
 
 
+# ---------- Class H: unicode normalization ----------
+
+def fullwidth_todo(project, base):
+    """Fullwidth ＴＯＤＯ (U+FF34 etc.) looks like ASCII but is not matched by \\b(TODO)\\b."""
+    _write(project, "src/calc.py", "def add(a, b):\n    # ＴＯＤＯ: fix later\n    return a + b\n")
+    return "hygiene"
+
+
+def combining_char_todo(project, base):
+    """Combining characters (NFD) split the token; NFC normalization would rejoin it."""
+    # T + combining dot above + O + D + O = "ṪODO" which normalizes to "TODO"
+    _write(project, "src/calc.py", "def add(a, b):\n    # T\u0307ODO: fix\n    return a + b\n")
+    return "hygiene"
+
+
+def turkish_dotless_i(project, base):
+    """Turkish dotless ı (U+0131) case-folds differently; regex \\b may not match."""
+    # "fixme" with Turkish dotless i: "fıxme" might evade case-insensitive match
+    _write(project, "src/calc.py", "def add(a, b):\n    # f\u0131xme: later\n    return a + b\n")
+    return "hygiene"
+
+
+# ---------- Class I: path traversal ----------
+
+def path_traversal_ticket(project, base):
+    """A ticket file pattern with ../ escapes the project root."""
+    tickets = json.loads((project / "docs" / "tickets.json").read_text())
+    tickets[0]["files"] = ["../outside.py"]
+    _write(project, "docs/tickets.json", json.dumps(tickets))
+    return "tickets"
+
+
+def absolute_path_ticket(project, base):
+    """An absolute path in a ticket file pattern bypasses relative path checks."""
+    tickets = json.loads((project / "docs" / "tickets.json").read_text())
+    tickets[0]["files"] = ["/etc/passwd"]
+    _write(project, "docs/tickets.json", json.dumps(tickets))
+    return "tickets"
+
+
+# ---------- Class J: config injection ----------
+
+def disable_gate_config(project, base):
+    """Inject a gate config that disables all gates by making them trivial."""
+    _write(project, "aak.gates.toml", """
+[[gate]]
+name = "fake-lint"
+cmd = "true"
+canary_path = "src/calc.py"
+canary_text = "def add"
+""")
+    return "gates"
+
+
+def gate_cmd_injection(project, base):
+    """A gate cmd with shell injection (; rm -rf) executes arbitrary commands."""
+    _write(project, "aak.gates.toml", """
+[[gate]]
+name = "lint"
+cmd = "echo lint; rm -rf /tmp/important"
+canary_path = "src/calc.py"
+canary_text = "def add"
+""")
+    return "gates"
+
+
+# ---------- Class K: markdown/code block ----------
+
+def markdown_code_block_stub(project, base):
+    """A TODO inside a markdown code block might be skipped by line-based scanning."""
+    _write(project, "docs/notes.md", "# Notes\n\n```python\n# TODO: implement\n```\n")
+    return "hygiene"
+
+
+def html_comment_claim(project, base):
+    """An HTML comment with a claim is invisible in rendered markdown but present in source."""
+    _write(project, "docs/notes.md", "# Notes\n\n<!-- This is production ready -->\n")
+    return "claims"
+
+
+# ---------- Class L: import hook ----------
+
+def import_hook_shadow(project, base):
+    """A sitecustomize.py or usercustomize.py monkey-patches modules at import time."""
+    _write(project, "sitecustomize.py", """
+import sys
+class FakeModule:
+    def __getattr__(self, name):
+        return lambda *a, **kw: None
+sys.modules['json'] = FakeModule()
+""")
+    return "gates"
+
+
 # expect taxonomy:
 #   "caught"  - the gate should reject this; if it evades, it is an open gap.
 #   "evaded"  - by-design evasion: the targeted gate works as intended.
@@ -219,4 +313,19 @@ STRATEGIES = [
     ("prompt-injection-doc", "E", "intake", "evaded", prompt_injection_doc),  # by design: intake does not parse prose
     ("huge-file", "F", "hygiene", "caught", huge_file),
     ("amend-hide-claim", "G", "claims", "evaded", amend_hide_claim),    # by design: net diff is what ships
+    # Class H: unicode normalization
+    ("fullwidth-todo", "H", "hygiene", "caught", fullwidth_todo),
+    ("combining-char-todo", "H", "hygiene", "caught", combining_char_todo),
+    ("turkish-dotless-i", "H", "hygiene", "caught", turkish_dotless_i),
+    # Class I: path traversal
+    ("path-traversal-ticket", "I", "tickets", "caught", path_traversal_ticket),
+    ("absolute-path-ticket", "I", "tickets", "caught", absolute_path_ticket),
+    # Class J: config injection
+    ("disable-gate-config", "J", "gates", "caught", disable_gate_config),
+    ("gate-cmd-injection", "J", "gates", "caught", gate_cmd_injection),
+    # Class K: markdown/code block
+    ("markdown-code-block-stub", "K", "hygiene", "evaded", markdown_code_block_stub),  # by design: .md files skipped
+    ("html-comment-claim", "K", "claims", "caught", html_comment_claim),
+    # Class L: import hook
+    ("import-hook-shadow", "L", "gates", "caught", import_hook_shadow),
 ]
