@@ -1,0 +1,34 @@
+name: Bug Report
+description: Report a bug in the harness or a generated project
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened vs what you expected
+      placeholder: |
+        1. I ran X
+        2. I expected Y
+        3. But instead Z happened
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps, including the aak command and agent used
+      placeholder: |
+        1. aak init myapp --github
+        2. aak run --assume
+        3. See error
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Kit commit and agent tool version
+    validations:
+      required: true

@@ -1,0 +1,43 @@
+# Edit [agent] before the first run. Each entry is one argument.
+# Placeholders: {prompt} = the whole prompt, {prompt_file} = path to it,
+# {short} = "Read the file ... and do exactly what it says."
+# With no placeholder, `cmd` receives the prompt on stdin.
+attempts = 4            # tries per step before splitting or blocking
+review_rounds = 2
+audit_rounds = 2
+allow_unreviewed = false
+
+[agent]
+cmd = []                # autonomous, non-interactive, allowed to edit files and run commands
+interactive_cmd = []    # same agent in chat mode, for the first-run interview
+timeout_seconds = 3600
+# json_pipe = true      # Agent Zero Lite: the prompt is sent as one {"message": ...} JSON line on stdin
+# persona = "backend"   # domain persona injected into every prompt, from personas/<name>.md
+
+# The build runs in a git worktree so the checkout stays at its last good state.
+# On a passing run the work is fast-forwarded back into the checkout's branch.
+[worktree]
+enabled = true
+dir = ".aak-worktree"
+branch = "aak/work"
+
+# The escalate stage rewrites each ticket's goal by an order of magnitude
+# (skills/be-delusional) before the build, locked to a hard invariant and a
+# proof bar. Set false to build the plain ticket goals instead.
+[planning]
+escalate = true
+
+# Agent presets (flags match each tool's --help; verify against your installed version):
+#
+# Qwen Code
+#   cmd = ["qwen", "--yolo", "{prompt}"]
+#   interactive_cmd = ["qwen", "-i", "{prompt}"]
+#
+# OpenCode
+#   cmd = ["opencode", "run", "--auto", "{prompt}"]
+#   interactive_cmd = ["opencode", "--prompt", "{prompt}"]
+#
+# Agent Zero Lite (the `a0` wrapper trusts project folders and runs yolo by default)
+#   cmd = ["a0", "--isolated", "pipe"]
+#   interactive_cmd = ["a0"]
+#   json_pipe = true

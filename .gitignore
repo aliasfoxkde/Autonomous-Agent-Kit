@@ -1,0 +1,6 @@
+.aak/
+.aak-worktree/
+__pycache__/
+*.egg-info/
+dist/
+build/

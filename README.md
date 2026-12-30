@@ -1,2 +1,134 @@
-# Autonomous-Agent-Kit
-Autonomous Agent Kit is an experimental reusable kit for building any application with a local model with Python that drives the model, instead of the model being asked to police itself or rely on prompting.
+# AAK: Autonomous Agent Kit
+
+A build harness for a local coding model. You describe an application. The model interviews you once. A Python program then walks it through research, spec, design, scaffold, tickets, tests, code, review and audit, one fresh session per step, and undoes any step that fails its checks. The application can be in any language; only the harness is Python.
+
+```
+grill (you answer) -> research -> spec -> design -> scaffold -> tickets -> escalate
+   -> per ticket: failing tests -> implement -> gates -> review -> commit
+   -> audit -> REPORT.md (written by Python, not the model)
+```
+
+The build runs in a **git worktree**: your checkout stays at its last good state, and a passing run is fast-forwarded back into your branch.
+
+## Install as a tool
+
+```
+git clone https://github.com/aliasfoxkde/Autonomous-Agent-Kit.git
+cd Autonomous-Agent-Kit
+pip install -e .        # gives you the `aak` command
+```
+
+Or run it in place with `python aak.py <command>`.
+
+## Start a project
+
+```
+aak init myapp --github        # scaffold from the kit; --github creates and pushes a repo (needs gh)
+cd myapp
+```
+
+1. You need Python 3.11+, git, and a local coding agent that can edit files and run commands.
+2. Edit `[agent]` in `aak.toml`. These flags match each tool's `--help` (Qwen Code 0.35.0; OpenCode installed 2026-12-30), but no real model has been run through this harness.
+
+```toml
+# Qwen Code
+cmd = ["qwen", "--yolo", "{prompt}"]
+interactive_cmd = ["qwen", "-i", "{prompt}"]
+
+# OpenCode
+cmd = ["opencode", "run", "--auto", "{prompt}"]
+interactive_cmd = ["opencode", "--prompt", "{prompt}"]
+
+# Agent Zero Lite (the `a0` wrapper trusts project folders and runs yolo by default)
+cmd = ["a0", "--isolated", "pipe"]
+interactive_cmd = ["a0"]
+json_pipe = true
+```
+
+On Windows, or if the prompt is too long for a command line, use `{short}` instead of `{prompt}`; the agent must then be allowed to read `~/.aak`.
+
+3. Optionally set `agent.persona = "backend"` (or `frontend`, `data`, `security`, or your own file in `personas/`) to inject a domain persona into every prompt.
+4. Write your idea in `docs/idea.md`.
+5. Run it from your own terminal, not from inside the agent:
+
+```
+python selftest.py     # checks the harness's guards with a fake agent, no model needed
+aak run                # interview, then unattended. Exit the agent when the interview is confirmed.
+```
+
+`aak run --assume` skips the interview and records assumptions. After an interruption, run the same command again. `aak status` shows progress; `aak retry T-004` reopens a blocked ticket (then `run`). `aak gates` runs the project's gates and canaries once — the same command CI runs.
+
+**Run it in a container or VM.** The agent commands above auto-approve every action.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `aak init NAME [--github] [--private\|--public]` | scaffold a new project from this kit, optionally creating a GitHub repo |
+| `aak run [--assume]` | interview, then build unattended |
+| `aak status` | planning stages and ticket states |
+| `aak retry T-004` | reopen a blocked ticket |
+| `aak doctor` | list tools on this machine into `docs/tools.md` |
+| `aak install` | install `skills/` and `personas/` into `~/.agents/` for your agent |
+| `aak gates` | run the project's gates and canaries once |
+
+## Escalation: delusional goals, locked invariants
+
+After tickets are written, the `escalate` stage runs the `be-delusional` skill:
+each ticket's goal is pushed by an order of magnitude on one axis (metric leap,
+radical subtraction, total systematization, or exhaustive proof) and written to
+`docs/escalations.json` with a concrete target, a hard invariant (the locked
+tests and gates keep passing; no protected file changes) and a proof bar. The
+driver validates the file deterministically — one entry per ticket, a target
+with a number or universal quantifier, non-empty invariant and proof — and
+appends the escalation to every brief the agent gets for that ticket. The
+escalation forces bigger work; the invariant and gates keep it honest.
+
+Set `planning.escalate = false` in `aak.toml` to build the plain ticket goals.
+
+## Tickets: priority, complexity, phases
+
+Tickets in `docs/tickets.json` may carry planning fields the driver orders by:
+
+- `priority`: `P1`, `P2` (default) or `P3`
+- `complexity`: `S`, `M` or `L`
+- `phase`: an integer; lower phases build first
+
+The driver picks the next ticket by `(phase, priority, id)` after its dependencies are done. The tickets skill tells the model to fill these in.
+
+## What the harness enforces, and what it cannot
+
+| Enforced by code | Tested in selftest.py |
+|---|---|
+| Driver, skills and rules are not edited | yes |
+| Lint settings listed as `protected` are not loosened | yes |
+| A step only changes its allowed files | yes |
+| New tests fail before implementation | yes |
+| A gate that passes a planted defect is rejected | yes |
+| No added lint suppressions, stubs or skipped tests (common patterns) | suppressions only |
+| No added "production ready" style claims (common phrases) | yes |
+| A failing ticket is split, then blocked; other tickets continue | blocking only |
+| Unresolved review findings make the run exit 1 | yes |
+| Resume after the driver is killed mid-ticket | yes |
+
+Limits, plainly:
+
+* **Not a security boundary.** An agent with a shell can reach the driver's state in `~/.aak` or anything else you can. These guards stop shortcuts, not a hostile program.
+* The same model writes tests and code. Weak but failing tests can still slip through.
+* The pattern checks can be worded around.
+* Canaries prove a gate can fail, not that it is strict.
+* `selftest.py` uses a scripted fake agent. How well your model follows the skills is unknown until you run it; read `~/.aak/*/aak.log` on the first project.
+
+## Optional tools
+
+The driver runs `doctor` and tells the agent which of these exist. Install what your project needs.
+
+* **REA** (Reverse Engineer Anything): https://github.com/morluto/rea. Run `npx rea-agents setup` from a trusted folder outside the project; it modifies your agent's configuration. Native analysis needs Ghidra, Hopper, IDA or Kuna.
+* **Ghidra, IDA, Hopper**: set `GHIDRA_INSTALL_DIR` or `IDA_PATH` if not on `PATH`.
+* **JADX** for Android, **ripgrep**, **semgrep**, **gitleaks**, **jscpd**.
+
+Only analyse software you own or have permission to analyse.
+
+## Changing it
+
+Skills are `skills/*/SKILL.md`; personas are `personas/*.md`; the contract is `AGENTS.md`; the checks are `aak/gates.py`. Edit them between runs, commit, and run `selftest.py`. See `.github/CONTRIBUTING.md`.
