@@ -103,7 +103,8 @@ This copies all skills (including custom ones) to `~/.agents/`.
 3. **Make it measurable**: the agent should be able to verify it followed the skill
 4. **Keep it focused**: one skill per task, not one skill for everything
 
-## Next steps
+---
 
-- [CLI Commands](CLI-Commands)
-- [Red Team Harness](Red-Team-Harness)
+[← Skills and Personas](Skills-and-Personas) · [Home](Home) · [Learning System →](Learning-System)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

@@ -69,7 +69,8 @@ python3 -m redteam.run --iterate 3 --apply
 
 This runs 31 attack strategies and 9 defenses, then reports which gaps remain open.
 
-## Next steps
+---
 
-- [Skills and Personas](Skills-and-Personas)
-- [Red Team Harness](Red-Team-Harness)
+[← Architecture](Architecture) · [Home](Home) · [Enforcement →](Enforcement)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

@@ -39,11 +39,10 @@ aak run
 ```
 
 The harness will:
-1. Interview you (or skip with `--assume`)
-2. Research, spec, design, scaffold
-3. Generate tickets
-4. Build each ticket: think → tests → implement → gates → review → commit
-5. Audit and postmortem
+1. Work autonomously: research, spec, design, scaffold (use `--interview` to involve a human first)
+2. Generate tickets
+3. Build each ticket: think → tests → implement → gates → review → commit
+4. Audit, reflect, postmortem
 
 ## Monitor progress
 
@@ -59,7 +58,8 @@ aak run
 
 The harness picks up where it left off.
 
-## Next steps
+---
 
-- [Configuration](Configuration)
-- [CLI Commands](CLI-Commands)
+[← Installation](Installation) · [Home](Home) · [Configuration →](Configuration)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

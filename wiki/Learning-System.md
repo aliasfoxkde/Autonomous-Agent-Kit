@@ -52,7 +52,12 @@ Interventions escalate from decomposition advice to proof-of-impossibility requi
 
 Before blocking a ticket, the driver retries once with lessons from the post-mortem injected. This gives the agent a chance to learn from its failures.
 
-## Next steps
+## Human feedback
 
-- [Red Team Harness](Red-Team-Harness)
-- [Custom Skills](Custom-Skills)
+Run-level learning is automatic. Human feedback after an audit is a separate, deliberate channel: write it to `docs/feedback.jsonl`, process it with `aak feedback`, extract lessons with `aak reflect`. See [Feedback Loop](Feedback-Loop).
+
+---
+
+[← Custom Skills](Custom-Skills) · [Home](Home) · [Feedback Loop →](Feedback-Loop)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

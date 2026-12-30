@@ -52,7 +52,8 @@ Create custom personas in `personas/your-persona.md`.
 
 Skills are markdown files in `skills/*/SKILL.md` that guide the agent through specific tasks. The harness installs them to `~/.agents/` with `aak install`.
 
-## Next steps
+---
 
-- [Architecture](Architecture)
-- [Gates and Checks](Gates-and-Checks)
+[← First Project](First-Project) · [Home](Home) · [Configuration Reference →](Configuration-Reference)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

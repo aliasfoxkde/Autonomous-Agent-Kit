@@ -133,7 +133,8 @@ docker tag aak:latest ghcr.io/aliasfoxkde/aak:latest
 docker push ghcr.io/aliasfoxkde/aak:latest
 ```
 
-## Next steps
+---
 
-- [Troubleshooting](Troubleshooting)
-- [CLI Commands](CLI-Commands)
+[← Troubleshooting](Troubleshooting) · [Home](Home)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

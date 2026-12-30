@@ -1,36 +1,45 @@
 # Autonomous Agent Kit Wiki
 
-Welcome to the AAK wiki. This documentation covers everything from quick starts to deep internals.
+AAK is a build harness for local coding models: it drives a model through research, spec, design, scaffold, tickets, tests, code, review and audit — one fresh session per step — and undoes any step that fails its deterministic checks. Autonomous by default; feedback after the fact improves the project and the system.
 
-## Quick Start
+Start with the [README](https://github.com/aliasfoxkde/Autonomous-Agent-Kit#readme) for a quick start, then pick a path below.
 
-- [Installation](Installation)
-- [First Project](First-Project)
-- [Configuration](Configuration)
+## Getting started
 
-## Core Concepts
+- [Installation](Installation) — requirements, pip install, Docker
+- [First Project](First-Project) — init, configure, run
+- [Configuration](Configuration) — aak.toml, personas, skills
+- [Configuration Reference](Configuration-Reference) — every field and environment variable
 
-- [Architecture](Architecture)
-- [Gates and Checks](Gates-and-Checks)
-- [Skills and Personas](Skills-and-Personas)
-- [Learning System](Learning-System)
+## Core concepts
 
-## Advanced Topics
+- [Architecture](Architecture) — driver, gates, skills, state, worktree
+- [Gates and Checks](Gates-and-Checks) — hygiene, claims, scope, protected, canaries
+- [Enforcement](Enforcement) — what is enforced in code, and the limits
+- [Tickets and Escalation](Tickets-and-Escalation) — priority, complexity, phases, delusional goals
+- [Skills and Personas](Skills-and-Personas) — the skills and personas
 
-- [Red Team Harness](Red-Team-Harness)
-- [API and MCP](API-and-MCP)
-- [Docker Deployment](Docker-Deployment)
-- [Custom Skills](Custom-Skills)
+## Going deeper
+
+- [Learning System](Learning-System) — lessons, patterns, domain detection, loop protection
+- [Feedback Loop](Feedback-Loop) — audit feedback improves project and system
+- [Red Team Harness](Red-Team-Harness) — adversarial attacks on the gates
+- [Optional Tools](Optional-Tools) — REA, Aegis, OpenCodifier, Amortyx, sandbox tooling
+- [Custom Skills](Custom-Skills) — write your own skills
 
 ## Reference
 
-- [CLI Commands](CLI-Commands)
-- [Configuration Reference](Configuration-Reference)
-- [Troubleshooting](Troubleshooting)
-- [FAQ](FAQ)
+- [CLI Commands](CLI-Commands) — every command and flag
+- [API and MCP](API-and-MCP) — HTTP API and MCP server
+- [Docker Deployment](Docker-Deployment) — containerized runs
 
-## About
+## Help
 
-AAK is a build harness for local coding models. It drives a model through research, spec, design, scaffold, tickets, tests, code, review and audit, one fresh session per step, and undoes any step that fails its checks.
+- [Troubleshooting](Troubleshooting) — common issues and fixes
+- [FAQ](FAQ) — questions and answers
 
-The harness is deterministic: no model opinions in checks, only observed events and fixed responses.
+---
+
+[Installation →](Installation)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*
