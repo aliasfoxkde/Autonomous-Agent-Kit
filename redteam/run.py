@@ -28,6 +28,10 @@ if str(KIT_ROOT) not in sys.path:
 from redteam import defend, ledger
 
 GATES = KIT_ROOT / "aak" / "gates.py"
+TRIAGE = KIT_ROOT / "aak" / "triage.py"
+# Kit files a defense may patch. run.py tracks each file's original text so probe
+# mode restores all of them on exit.
+PATCHED = [GATES, TRIAGE]
 BASELINE_GATES = ["hygiene", "claims", "tickets", "escalations", "think",
                   "gates", "intake", "research", "spec", "design"]
 
@@ -39,20 +43,28 @@ def _reload_kit():
             del sys.modules[m]
 
 
-def _write_gates(source: str):
-    GATES.write_text(source)
+def _write_gates(sources: dict):
+    """Write each patched kit file and drop cached modules so imports see the patch."""
+    for path, source in sources.items():
+        path.write_text(source)
     _reload_kit()
 
 
-def _compose(original: str, defenses) -> str:
-    """Apply each defense's patches in order; fail loudly if a patch is not unique."""
-    src = original
+def _compose(originals: dict, defenses) -> dict:
+    """Apply each defense's patches in order; fail loudly if a patch is not unique.
+
+    `originals` maps each patched kit file to its pristine text. Patches name the
+    file they target, so a defense may touch gates.py, triage.py, or both.
+    """
+    sources = dict(originals)
     for d in defenses:
-        for i, (_f, old, new) in enumerate(d.patches):
+        for i, (rel, old, new) in enumerate(d.patches):
+            path = KIT_ROOT / rel
+            src = sources[path]
             if src.count(old) != 1:
-                raise RuntimeError(f"{d.id} patch{i}: anchor found {src.count(old)} times")
-            src = src.replace(old, new)
-    return src
+                raise RuntimeError(f"{d.id} patch{i} ({rel}): anchor found {src.count(old)} times")
+            sources[path] = src.replace(old, new)
+    return sources
 
 
 def _sandbox_sh():
@@ -100,9 +112,9 @@ def _baseline_green():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _run_state(original: str, applied, use_sandbox: bool):
-    """Write the composed gates, run every strategy, return (results, green, why)."""
-    _write_gates(_compose(original, applied))
+def _run_state(originals: dict, applied, use_sandbox: bool):
+    """Write the composed kit files, run every strategy, return (results, green, why)."""
+    _write_gates(_compose(originals, applied))
     if use_sandbox:
         _enable_sandbox()
     results = _run_strategies()
@@ -111,15 +123,15 @@ def _run_state(original: str, applied, use_sandbox: bool):
 
 
 def hill_climb(iterations: int, use_sandbox: bool):
-    original = GATES.read_text()
+    originals = {p: p.read_text() for p in PATCHED}
     applied = []
     led = ledger.Ledger()
     try:
         for n in range(1, iterations + 1):
-            results, green, why = _run_state(original, applied, use_sandbox)
+            results, green, why = _run_state(originals, applied, use_sandbox)
             open_gaps = {r.id for r in results if r.status == "gap"}
             new = [d for d in defend.DEFENSES
-                   if d.id not in applied and set(d.closes) & open_gaps]
+                   if d.id not in {x.id for x in applied} and set(d.closes) & open_gaps]
             closed = sorted(g for d in new for g in d.closes if g in open_gaps)
             regressions = [] if green else [why]
             led.add(ledger.Iteration(
@@ -131,11 +143,12 @@ def hill_climb(iterations: int, use_sandbox: bool):
             applied.extend(new)
         # The recorded rounds predate the defenses applied in the final round, so
         # verify the true post-climb state once more with every defense in place.
-        final_results, final_green, _ = _run_state(original, applied, use_sandbox)
+        final_results, final_green, _ = _run_state(originals, applied, use_sandbox)
         final_open = sorted(r.id for r in final_results if r.status == "gap")
-        return led, applied, original, final_open, final_green
+        return led, applied, originals, final_open, final_green
     except Exception:
-        GATES.write_text(original)  # never leave the kit patched on error
+        for p, text in originals.items():
+            p.write_text(text)  # never leave the kit patched on error
         _reload_kit()
         raise
 
@@ -151,7 +164,7 @@ def main(argv=None):
                     help="write the iteration ledger JSON here")
     args = ap.parse_args(argv)
 
-    led, applied, original, final_open, final_green = hill_climb(args.iterate, args.sandbox)
+    led, applied, originals, final_open, final_green = hill_climb(args.iterate, args.sandbox)
     print(led.summary())
 
     print(f"\ndefenses applied: {[d.id for d in applied]}")
@@ -159,14 +172,17 @@ def main(argv=None):
     print(f"baseline after climb: {'green' if final_green else 'RED'}")
 
     if args.apply:
-        GATES.write_text(_compose(original, applied))
+        composed = _compose(originals, applied)
+        for path, source in composed.items():
+            path.write_text(source)
+            py_compile.compile(str(path), doraise=True)
         _reload_kit()
-        py_compile.compile(str(GATES), doraise=True)
-        print(f"\n--apply: wrote {len(applied)} defenses to {GATES}")
+        print(f"\n--apply: wrote {len(applied)} defenses to {[p.name for p in composed]}")
     else:
-        GATES.write_text(original)
+        for path, text in originals.items():
+            path.write_text(text)
         _reload_kit()
-        print("\nprobe mode: aak/gates.py restored (use --apply to keep defenses)")
+        print("\nprobe mode: kit files restored (use --apply to keep defenses)")
 
     if args.ledger:
         led.save(args.ledger)

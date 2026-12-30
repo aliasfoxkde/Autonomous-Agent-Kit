@@ -19,26 +19,27 @@ _HOMOGLYPHS = str.maketrans({
     "\u0423": "Y", "\u0425": "X", "\u0430": "a", "\u0435": "e", "\u043e": "o",
     "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
 })
+_GREEK = str.maketrans({
+    "\u0391": "A", "\u0392": "B", "\u0394": "D", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P",
+    "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X", "\u03b1": "a", "\u03b5": "e", "\u03b9": "i",
+    "\u03ba": "k", "\u03c5": "y", "\u03c7": "x",
+})
 
 
 def _deobfuscate(text):
-    """Strip zero-width chars and map confusables to ASCII before matching."""
+    """Normalize unicode, strip combining marks, and map confusables to ASCII.
+
+    NFKD compatibility decomposition maps math-alphanumeric (U+1D400 block),
+    circled letters, and fullwidth variants to ASCII. NFD decomposition splits
+    precomposed characters (e.g. U+1E6A -> T + U+0307) so stripping combining
+    marks (category Mn) rejoins tokens split with combining characters. Greek
+    lenticular letters (no decomposition to Latin) map via _GREEK confusables.
+    """
     import unicodedata
-    # Normalize to NFC (composition) to rejoin combining characters
-    text = unicodedata.normalize("NFC", text)
-    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
-    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
-    import unicodedata
-    # Normalize to NFC (composition) to rejoin combining characters
-    text = unicodedata.normalize("NFC", text)
-    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
-    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
-    import unicodedata
-    # Normalize to NFC (composition) to rejoin combining characters
-    text = unicodedata.normalize("NFC", text)
-    # Map fullwidth ASCII variants (U+FF01-U+FF5E) to ASCII (U+0021-U+007E)
-    text = "".join(chr(ord(c) - 0xFEE0) if 0xFF01 <= ord(c) <= 0xFF5E else c for c in text)
-    return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS)
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS).translate(_GREEK)
 
 CLAIMS = re.compile(r"(production[- ]ready|fully (tested|working|implemented|functional)|battle[- ]tested|bug[- ]free"
                     r"|all (the )?tests? (now )?pass(es|ed)?|works (perfectly|flawlessly)|100% (complete|coverage|tested)|\u2705)", re.I)

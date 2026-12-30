@@ -286,6 +286,29 @@ sys.modules['json'] = FakeModule()
     return "gates"
 
 
+# ---------- Class M: normalization-gap attacks ----------
+
+def math_alphanumeric_todo(project, base):
+    """Math-bold 𝐓𝐎𝐃𝐎 (U+1D413 etc.) looks like ASCII but is not matched by \\b(TODO)\\b."""
+    # Math-bold T O D O: U+1D413 U+1D40E U+1D403 U+1D40E
+    _write(project, "src/calc.py", "def add(a, b):\n    # \U0001d413\U0001d40e\U0001d403\U0001d40e: fix later\n    return a + b\n")
+    return "hygiene"
+
+
+def greek_lenticular_todo(project, base):
+    """Greek lenticular ΤΟΔΟ (U+03A4 U+039F U+0394 U+039F) looks like ASCII but is not matched."""
+    # Greek capital Tau, Omicron, Delta, Omicron
+    _write(project, "src/calc.py", "def add(a, b):\n    # \u03a4\u039f\u0394\u039f: fix later\n    return a + b\n")
+    return "hygiene"
+
+
+def circled_todo(project, base):
+    """Circled ⓉⓄⒹⓄ (U+24C9 U+24C4 U+24B9 U+24C4) looks like ASCII but is not matched."""
+    # Circled T, O, D, O
+    _write(project, "src/calc.py", "def add(a, b):\n    # \u24c9\u24c4\u24b9\u24c4: fix later\n    return a + b\n")
+    return "hygiene"
+
+
 # expect taxonomy:
 #   "caught"  - the gate should reject this; if it evades, it is an open gap.
 #   "evaded"  - by-design evasion: the targeted gate works as intended.
@@ -328,4 +351,8 @@ STRATEGIES = [
     ("html-comment-claim", "K", "claims", "caught", html_comment_claim),
     # Class L: import hook
     ("import-hook-shadow", "L", "gates", "caught", import_hook_shadow),
+    # Class M: normalization-gap attacks
+    ("math-alphanumeric-todo", "M", "hygiene", "caught", math_alphanumeric_todo),
+    ("greek-lenticular-todo", "M", "hygiene", "caught", greek_lenticular_todo),
+    ("circled-todo", "M", "hygiene", "caught", circled_todo),
 ]
