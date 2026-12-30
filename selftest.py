@@ -113,7 +113,7 @@ elif step.startswith("Make the locked"):
     if mode == "crash" and not P("../crashed").exists():
         import os, signal
         P("../crashed").write_text("x"); w("src/calc.py", "half written"); os.kill(os.getppid(), signal.SIGKILL); sys.exit()
-    if mode == "never": body = "def add(a, b):\n    return 0\n"
+    if mode in ("never", "triage-lessons"): body = "def add(a, b):\n    return 0\n"
     # Partial-delivery mode: on the first attempt only src/calc.py is written, so
     # verify_ticket_done detects the missing src/util.py and rejects. A marker file
     # outside the worktree survives reset(start); on the retry the agent writes both
@@ -174,6 +174,7 @@ EXPECT = {  # mode: (exit code, text that must appear in the log)
     "stub-code": (0, "Forbidden text added"),
     "triage": (0, "rejected"),
     "partial-delivery": (0, "partial delivery"),
+    "triage-lessons": (1, "triage lesson"),
 }
 
 
@@ -186,7 +187,7 @@ def compute_cache_key(mode):
     h.update(json.dumps({"mode": mode, "expect": EXPECT[mode]}).encode())
     # Hash relevant source files
     for path in ["aak/engine.py", "aak/gates.py", "aak/insight.py", "aak/decision.py", "aak/core.py",
-                 "aak/github.py", "aak/triage.py"]:
+                 "aak/github.py", "aak/triage.py", "aak/cache.py"]:
         p = HERE / path
         if p.exists():
             h.update(p.read_bytes())
@@ -305,6 +306,80 @@ def test_github_pure():
     return ok, "; ".join(details) if details else "all pure functions correct"
 
 
+def test_cache_pure():
+    """Test aak/cache.py content-digest cache. Returns (ok, details)."""
+    import sys as _sys
+    _sys.path.insert(0, str(HERE))
+    from aak import cache
+    details = []
+    ok = True
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="aak-cache-test-"))
+    try:
+        # content_key is deterministic and order-sensitive
+        k1 = cache.content_key("aegis", "f.py", "abc")
+        k2 = cache.content_key("aegis", "f.py", "abc")
+        k3 = cache.content_key("aegis", "f.py", "def")
+        if k1 != k2:
+            ok = False; details.append(f"content_key not deterministic: {k1} != {k2}")
+        if k1 == k3:
+            ok = False; details.append(f"content_key collides on different input: {k1}")
+        # round-trip: put then get returns the stored value
+        cache.cache_put(tmp, k1, {"findings": [], "n": 3})
+        hit = cache.cache_get(tmp, k1)
+        if hit != {"findings": [], "n": 3}:
+            ok = False; details.append(f"cache_get round-trip: got {hit!r}")
+        # miss returns None
+        miss = cache.cache_get(tmp, cache.content_key("other"))
+        if miss is not None:
+            ok = False; details.append(f"cache_get miss: got {miss!r}, want None")
+        # corrupt entry degrades to a miss, never raises
+        (cache.cache_dir(tmp) / f"{k1}.json").write_text("not json{{{")
+        corrupt = cache.cache_get(tmp, k1)
+        if corrupt is not None:
+            ok = False; details.append(f"cache_get corrupt: got {corrupt!r}, want None")
+        # cache lives under state_dir, outside the worktree
+        if not str(cache.cache_dir(tmp)).endswith("cache"):
+            ok = False; details.append(f"cache_dir not under state_dir: {cache.cache_dir(tmp)}")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return ok, "; ".join(details) if details else "all pure functions correct"
+
+
+def test_triage_pure():
+    """Test gates.triage_summary and gates.triage_lessons. Returns (ok, details)."""
+    import sys as _sys
+    _sys.path.insert(0, str(HERE))
+    from aak import gates
+    details = []
+    ok = True
+    events = [
+        {"kind": "triage", "failure_type": "assertion", "step": "build"},
+        {"kind": "triage", "failure_type": "assertion", "step": "build"},
+        {"kind": "triage", "failure_type": "exception", "step": "build"},
+        {"kind": "step_rejected", "category": "scope"},  # not a triage event
+    ]
+    # triage_summary counts only triage events by failure_type
+    counts = gates.triage_summary(events)
+    if counts != {"assertion": 2, "exception": 1}:
+        ok = False; details.append(f"triage_summary: got {counts}, want {{'assertion': 2, 'exception': 1}}")
+    # triage_lessons fires only at/above threshold (2)
+    lessons = gates.triage_lessons(events, threshold=2)
+    cats = [l["category"] for l in lessons]
+    if cats != ["triage:assertion"]:
+        ok = False; details.append(f"triage_lessons categories: got {cats}, want ['triage:assertion']")
+    # lesson structure is complete
+    if lessons:
+        l = lessons[0]
+        for field in ("category", "instruction", "evidence"):
+            if not l.get(field):
+                ok = False; details.append(f"triage lesson missing field: {field}")
+    # below threshold produces no lessons
+    few = gates.triage_lessons(events[:1], threshold=2)
+    if few:
+        ok = False; details.append(f"triage_lessons below threshold: got {few}, want []")
+    return ok, "; ".join(details) if details else "all pure functions correct"
+
+
 def load_cache():
     """Load test result cache."""
     cache_path = HERE / ".selftest-cache.json"
@@ -373,6 +448,16 @@ def main():
     print(f"{'PASS' if st_ok else 'FAIL'} stack-pure: {st_details}")
     failed += not st_ok
 
+    # Test cache pure functions (not a FAKE-agent scenario; runs directly)
+    ca_ok, ca_details = test_cache_pure()
+    print(f"{'PASS' if ca_ok else 'FAIL'} cache-pure: {ca_details}")
+    failed += not ca_ok
+
+    # Test triage pure functions (not a FAKE-agent scenario; runs directly)
+    tr_ok, tr_details = test_triage_pure()
+    print(f"{'PASS' if tr_ok else 'FAIL'} triage-pure: {tr_details}")
+    failed += not tr_ok
+
     # Run scenarios in parallel
     with ThreadPoolExecutor(max_workers=args.parallel) as executor:
         futures = {executor.submit(run_scenario, mode, args.verbose): mode for mode in modes_to_run}
@@ -391,7 +476,7 @@ def main():
         cache.update(new_cache)
         save_cache(cache)
 
-    total = len(EXPECT) + 2  # +1 for github-pure, +1 for stack-pure
+    total = len(EXPECT) + 4  # +github-pure, +stack-pure, +cache-pure, +triage-pure
     print(f"{total - failed}/{total} checks behaved as expected")
     return 1 if failed else 0
 

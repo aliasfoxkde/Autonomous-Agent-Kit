@@ -21,6 +21,19 @@ After each run, the driver analyzes rejection patterns and writes lessons to `~/
 - **hygiene**: added lint suppressions, stubs, or skipped tests
 - **review**: review findings open
 - **blocked**: ticket blocked, decompose further
+- **triage:<type>**: a triage failure type recurred (assertion, exception, syntax, import, timeout, unknown)
+- **partial-delivery**: a ticket named multiple files but only some were touched
+
+## Triage-driven improvement
+
+Every step rejection is triaged (`aak/triage.py`): the failure is classified
+deterministically (assertion, exception, syntax, import, timeout, unknown),
+diagnosed, and a fix hypothesis is generated. The diagnosis is recorded as an
+event. When the same failure type is diagnosed at least twice, it becomes a
+persistent lesson (`triage:<type>`) injected into future prompts: the system
+improves from its own observed failures, not from model opinions.
+
+The report's post-mortem section lists the triage diagnosis counts for the run.
 
 ## Success patterns
 

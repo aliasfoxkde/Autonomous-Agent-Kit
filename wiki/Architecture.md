@@ -65,6 +65,7 @@ State lives in `~/.aak/<project>/`:
 - `aak.log`: human-readable log
 - `lessons.jsonl`: postmortem lessons
 - `patterns.jsonl`: success patterns
+- `cache/`: content-digest-keyed cache for expensive checks (Aegis scans, OpenCodifier decisions); unchanged inputs reuse stored results
 
 ## Worktree isolation
 
