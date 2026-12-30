@@ -140,6 +140,17 @@ def run(mode):
     (project / "aak.toml").write_text(toml)
     (project / "docs" / "idea.md").write_text("A calculator.\n")
     env = {**os.environ, "AAK_STATE_HOME": str(tmp / "state"), "PYTHONDONTWRITEBYTECODE": "1"}
+    if mode == "cache-observability":
+        # Fake aegis on PATH: reports a version and no findings, so the cache
+        # path runs and the report must show cache hits/misses.
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "aegis").write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "--version" ]; then echo "aegis 1.2.3"; exit 0; fi\n'
+            'echo \'{"findings": []}\'\n')
+        (bin_dir / "aegis").chmod(0o755)
+        env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
     import subprocess
     r = subprocess.run([sys.executable, "aak.py", "run"], cwd=project, env=env,
                        capture_output=True, text=True, timeout=300)
@@ -175,6 +186,7 @@ EXPECT = {  # mode: (exit code, text that must appear in the log)
     "triage": (0, "rejected"),
     "partial-delivery": (0, "partial delivery"),
     "triage-lessons": (1, "triage lesson"),
+    "cache-observability": (0, "Cache:"),
 }
 
 
@@ -340,6 +352,16 @@ def test_cache_pure():
         # cache lives under state_dir, outside the worktree
         if not str(cache.cache_dir(tmp)).endswith("cache"):
             ok = False; details.append(f"cache_dir not under state_dir: {cache.cache_dir(tmp)}")
+        # stats: hits and misses are counted (counters are process-wide; use deltas)
+        before = cache.stats()
+        cache.cache_put(tmp, k1, {"v": 1})
+        cache.cache_get(tmp, k1)  # hit
+        cache.cache_get(tmp, cache.content_key("never-stored"))  # miss
+        after = cache.stats()
+        if after["hits"] - before["hits"] < 1:
+            ok = False; details.append(f"stats hits not counted: delta {after['hits'] - before['hits']}")
+        if after["misses"] - before["misses"] < 1:
+            ok = False; details.append(f"stats misses not counted: delta {after['misses'] - before['misses']}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return ok, "; ".join(details) if details else "all pure functions correct"

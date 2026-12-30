@@ -338,6 +338,18 @@ def aegis_available():
     return code == 0
 
 
+# Memoized tool versions: the cache key includes the version so upgrading a
+# tool invalidates its stored results. The engine is one process per run.
+_TOOL_VERSIONS = {}
+
+
+def _tool_version(tool):
+    if tool not in _TOOL_VERSIONS:
+        code, out = sh(f"{tool} --version", cwd=".")
+        _TOOL_VERSIONS[tool] = out.strip() if code == 0 else ""
+    return _TOOL_VERSIONS[tool]
+
+
 def aegis_scan(root, paths, baseline=None):
     """Scan paths with aegis; return a list of finding dicts. Empty list if aegis is absent."""
     if not aegis_available() or not paths:
@@ -382,9 +394,12 @@ def aegis_scan_incremental(root, changed, baseline=None, severities=AEGIS_SEVERI
     paths = changed_source_files(root, changed)
     if not paths:
         return [], 0
+    if not aegis_available():
+        return [], 0
+    version = _tool_version("aegis")
     findings = []
     for p in paths:
-        key = content_key("aegis", p, digest(root / p) or "", baseline or "")
+        key = content_key("aegis", version, p, digest(root / p) or "", baseline or "")
         hit = cache_get(root, key)
         if hit is None:
             hit = aegis_scan(root, [p], baseline)
@@ -413,7 +428,8 @@ def _oc_decide(request, root):
     stored decision instead of re-invoking the CLI."""
     if not opencodifier_available():
         return None
-    key = content_key("opencodifier", json.dumps(request, sort_keys=True))
+    key = content_key("opencodifier", _tool_version("opencodifier"),
+                      json.dumps(request, sort_keys=True))
     hit = cache_get(root, key)
     if hit is not None:
         return hit
