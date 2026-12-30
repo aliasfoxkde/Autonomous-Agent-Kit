@@ -1,0 +1,153 @@
+# CLI Commands
+
+## Overview
+
+All commands are available via `aak <command>` or `python aak.py <command>`.
+
+## Core commands
+
+### init
+
+Scaffold a new project from the kit.
+
+```bash
+aak init NAME [--github] [--private|--public] [--dest DIR]
+```
+
+Options:
+- `--github`: create and push a GitHub repo (requires `gh`)
+- `--private`: make the repo private (default: public)
+- `--public`: make the repo public (default)
+- `--dest`: parent directory (default: cwd)
+
+### run
+
+Interview, then build unattended.
+
+```bash
+aak run [--assume]
+```
+
+Options:
+- `--assume`: skip the interview, record assumptions
+
+### status
+
+Show planning stages and ticket states.
+
+```bash
+aak status
+```
+
+### retry
+
+Reopen a blocked ticket.
+
+```bash
+aak retry T-004
+```
+
+### doctor
+
+List tools on this machine into `docs/tools.md`.
+
+```bash
+aak doctor [--path DIR]
+```
+
+### install
+
+Install `skills/` and `personas/` into `~/.agents/` for your agent.
+
+```bash
+aak install [--skills-dir DIR] [--personas-dir DIR]
+```
+
+### gates
+
+Run the project's gates and canaries once.
+
+```bash
+aak gates [--path DIR]
+```
+
+## API and MCP
+
+### serve
+
+Start HTTP API server.
+
+```bash
+aak serve [--host HOST] [--port PORT] [--path DIR]
+```
+
+Options:
+- `--host`: bind address (default: 127.0.0.1)
+- `--port`: bind port (default: 8765)
+- `--path`: project directory (default: cwd)
+
+### mcp
+
+Start MCP server (JSON-RPC over stdin/stdout).
+
+```bash
+aak mcp [--path DIR]
+```
+
+## GitHub operations
+
+### github
+
+GitHub operations: status, cleanup, release, extract, cherry-pick, merge-gate, babysit.
+
+```bash
+aak github ACTION [--path DIR] [options]
+```
+
+Actions:
+- `status`: repo/PR/branch state
+- `cleanup`: delete merged branches + close stale PRs
+- `release`: create a release from the next tag
+- `extract`: list commits
+- `cherry-pick`: cherry-pick a commit (needs `--commit`)
+- `merge-gate`: check if a PR is ready to merge (needs `--pr`)
+- `babysit`: watch a PR until ready or action needed (needs `--pr`)
+
+Options:
+- `--commit`: commit hash for cherry-pick
+- `--tag`: tag for release (default: computed next tag)
+- `--days`: stale PR threshold in days (default: 30)
+- `--pr`: PR number for merge-gate/babysit
+- `--interval`: babysit poll interval in seconds (default: 60)
+- `--timeout`: babysit timeout in seconds (default: 3600)
+
+## Tooling
+
+### tools
+
+Check availability of extended tooling (sandbox, browser, vision, 3D).
+
+```bash
+aak tools
+```
+
+## Red team
+
+### redteam.run
+
+Run the adversarial harness.
+
+```bash
+python3 -m redteam.run [--iterate N] [--apply] [--sandbox] [--ledger FILE]
+```
+
+Options:
+- `--iterate`: number of hill-climb iterations (default: 3)
+- `--apply`: apply defenses to `aak/gates.py` (default: probe mode, restores on exit)
+- `--sandbox`: run gates in sandbox (requires bwrap)
+- `--ledger`: write iteration metrics to JSON file
+
+## Next steps
+
+- [Configuration Reference](Configuration-Reference)
+- [Troubleshooting](Troubleshooting)

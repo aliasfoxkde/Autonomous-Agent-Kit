@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  aak:
+    build: .
+    image: aak:latest
+    container_name: aak
+    volumes:
+      - ./projects:/app/projects
+      - ~/.aak:/home/aak/.aak
+    environment:
+      - AAK_KIT=/app
+    working_dir: /app
+    command: python aak.py --help

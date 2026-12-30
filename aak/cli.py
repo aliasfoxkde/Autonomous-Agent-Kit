@@ -237,6 +237,29 @@ def cmd_github(args):
     return 2
 
 
+def cmd_serve(args):
+    """Start the HTTP API server."""
+    from .api import serve
+    root = pathlib.Path(args.path if args.path else ".").resolve()
+    print(f"Starting API server on {args.host}:{args.port}...")
+    server, thread = serve(root, host=args.host, port=args.port, background=True)
+    try:
+        thread.join()
+    except KeyboardInterrupt:
+        print("\nShutting down...")
+        server.shutdown()
+    return 0
+
+
+def cmd_mcp(args):
+    """Start the MCP server (JSON-RPC over stdin/stdout)."""
+    from .mcp import main as mcp_main
+    root = pathlib.Path(args.path if args.path else ".").resolve()
+    sys.argv = [sys.argv[0], str(root)]
+    mcp_main()
+    return 0
+
+
 def cmd_tools(args):
     """Check availability of the extended tooling modules and declared integrations."""
     from . import browser, model3d, sandbox, vision
@@ -302,6 +325,12 @@ def main(argv=None):
     p_gh.add_argument("--interval", type=int, default=60, help="babysit poll interval in seconds (default: 60)")
     p_gh.add_argument("--timeout", type=int, default=3600, help="babysit timeout in seconds (default: 3600)")
     sub.add_parser("tools", help="check availability of extended tooling (sandbox, browser, vision, 3D)")
+    p_serve = sub.add_parser("serve", help="start HTTP API server")
+    p_serve.add_argument("--path", help="project directory (default: cwd)")
+    p_serve.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
+    p_serve.add_argument("--port", type=int, default=8765, help="bind port (default: 8765)")
+    p_mcp = sub.add_parser("mcp", help="start MCP server (JSON-RPC over stdin/stdout)")
+    p_mcp.add_argument("--path", help="project directory (default: cwd)")
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -315,6 +344,10 @@ def main(argv=None):
         return cmd_github(args)
     if command == "tools":
         return cmd_tools(args)
+    if command == "serve":
+        return cmd_serve(args)
+    if command == "mcp":
+        return cmd_mcp(args)
 
     root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
     if command == "doctor":
