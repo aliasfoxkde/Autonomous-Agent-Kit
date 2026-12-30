@@ -624,3 +624,67 @@ def domain_guidance(domain):
                   "Test with missing config, invalid values, and different environments.",
     }
     return guidance.get(domain, "")
+
+
+# ---------- Decision framework validation ----------
+# Deterministic checks that enforce the decision framework principles:
+# complexity assessment, simplicity preference, stub detection, laziness detection,
+# first-principles validation, structure-first enforcement, and deterministic tool preference.
+import re as _re
+
+_STUB_PATTERNS = [
+    (_re.compile(r"^\s*return\s+(0|None|False|True|\[\]|\{\}|\"\")\s*$", _re.MULTILINE), "returns constant"),
+    (_re.compile(r"^\s*pass\s*$", _re.MULTILINE), "pass statement"),
+    (_re.compile(r"^\s*\.\.\.\s*$", _re.MULTILINE), "ellipsis placeholder"),
+    (_re.compile(r"^\s*raise\s+NotImplementedError\s*$", _re.MULTILINE), "NotImplementedError"),
+    (_re.compile(r"^\s*#\s*TODO", _re.MULTILINE), "TODO comment"),
+    (_re.compile(r"^\s*#\s*FIXME", _re.MULTILINE), "FIXME comment"),
+]
+
+_LAZINESS_PATTERNS = [
+    (_re.compile(r"^\s*#\s*removed for brevity", _re.MULTILINE | _re.IGNORECASE), "removed code for brevity"),
+    (_re.compile(r"^\s*#\s*rest of implementation", _re.MULTILINE | _re.IGNORECASE), "rest of implementation comment"),
+    (_re.compile(r"^\s*#\s*similar to above", _re.MULTILINE | _re.IGNORECASE), "similar to above comment"),
+    (_re.compile(r"^\s*#\s*etc\.?$", _re.MULTILINE | _re.IGNORECASE), "etc. comment"),
+    (_re.compile(r"^\s*#\s*and so on", _re.MULTILINE | _re.IGNORECASE), "and so on comment"),
+    (_re.compile(r"^\s*#\s*omitted", _re.MULTILINE | _re.IGNORECASE), "omitted comment"),
+]
+
+
+def validate_decision_framework(root, ticket, code):
+    """Validate code against the decision framework. Returns list of violations."""
+    violations = []
+    
+    # Stub detection
+    lines = code.splitlines()
+    for i, line in enumerate(lines, 1):
+        for pattern, description in _STUB_PATTERNS:
+            if pattern.match(line):
+                violations.append(f"Line {i}: stub detected ({description})")
+    
+    # Laziness detection
+    for i, line in enumerate(lines, 1):
+        for pattern, description in _LAZINESS_PATTERNS:
+            if pattern.match(line):
+                violations.append(f"Line {i}: laziness detected ({description})")
+    
+    # First-principles validation: check if tests exist
+    tests = ticket.get("tests", [])
+    if not tests:
+        violations.append("No tests specified in ticket")
+    
+    # Structure-first: check if code starts with structure
+    if code.strip():
+        first_line = next((l.strip() for l in code.splitlines() if l.strip() and not l.strip().startswith("#")), "")
+        if first_line and not (first_line.startswith("import") or first_line.startswith("from") or 
+                               first_line.startswith("class") or first_line.startswith("def")):
+            violations.append("Code does not start with structure (imports/definitions)")
+    
+    return violations
+
+
+def enforce_decision_framework(root, ticket, code):
+    """Enforce the decision framework. Raises Reject if violations found."""
+    violations = validate_decision_framework(root, ticket, code)
+    if violations:
+        raise Reject("Decision framework violations:\n" + "\n".join(violations[:10]))

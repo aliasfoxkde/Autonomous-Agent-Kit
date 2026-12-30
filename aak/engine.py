@@ -6,7 +6,7 @@ import time
 
 import tomllib
 
-from . import gates
+from . import decision, gates, insight, triage
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
@@ -46,7 +46,7 @@ class Engine:
         self.root = self.project
         self.cfg = tomllib.loads((self.project / "aak.toml").read_text(encoding="utf-8"))
         self.home = state_dir(self.project)
-        self.state = read_json(self.home / "state.json", {"done": [], "locked": {}, "tickets": {}, "audits": 0, "decisions": {}})
+        self.state = read_json(self.home / "state.json", {"done": [], "locked": {}, "tickets": {}, "audits": 0, "decisions": {}, "triage_queue": [], "parallel_work": {}})
 
     # ---------- bookkeeping ----------
     def save(self):
@@ -75,6 +75,56 @@ class Engine:
             except json.JSONDecodeError:
                 continue
         return out
+
+    # ---------- triage and parallel execution ----------
+    def queue_triage(self, ticket_id: str, failure_text: str):
+        """Queue a ticket for triage resolution."""
+        self.state.setdefault("triage_queue", []).append({
+            "ticket_id": ticket_id,
+            "failure": failure_text,
+            "queued_at": time.time(),
+            "status": "pending"
+        })
+        self.save()
+
+    def get_triage_queue(self) -> list:
+        """Get pending triage items."""
+        return [item for item in self.state.get("triage_queue", []) if item["status"] == "pending"]
+
+    def mark_triage_complete(self, ticket_id: str, resolution: str):
+        """Mark a triage item as complete."""
+        for item in self.state.get("triage_queue", []):
+            if item["ticket_id"] == ticket_id and item["status"] == "pending":
+                item["status"] = "complete"
+                item["resolution"] = resolution
+                item["completed_at"] = time.time()
+                break
+        self.save()
+
+    def get_dependent_tickets(self, ticket_id: str) -> list:
+        """Get tickets that depend on the given ticket."""
+        tickets = gates.load_tickets(self.root)
+        dependents = []
+        for t in tickets:
+            if ticket_id in t.get("depends", []):
+                dependents.append(t["id"])
+        return dependents
+
+    def can_work_in_parallel(self, ticket_id: str, triage_queue: list) -> bool:
+        """Check if a ticket can be worked on while triage is resolving another."""
+        triage_ids = {item["ticket_id"] for item in triage_queue}
+        if not triage_ids:
+            return True
+        
+        # Check if this ticket depends on any ticket in triage
+        tickets = gates.load_tickets(self.root)
+        for t in tickets:
+            if t["id"] == ticket_id:
+                deps = set(t.get("depends", []))
+                # If no dependency on triage tickets, can work in parallel
+                return not (deps & triage_ids)
+        
+        return True
 
     def lessons(self):
         """Deterministic lessons from past runs, injected into every prompt. Empty on a fresh state."""
@@ -149,8 +199,42 @@ class Engine:
         patterns = gates.extract_success_patterns(events)
         pattern_path = self.home / "patterns.jsonl"
         pattern_path.write_text("\n".join(json.dumps(p) for p in patterns) + ("\n" if patterns else ""), encoding="utf-8")
+        # Signal analysis: detect hollow apologies (apology without fix).
+        hollow = insight.hollow_apology(events)
+        if hollow:
+            lessons.append({
+                "category": "hollow-apology",
+                "instruction": "You apologized but the same problem recurred. Apologies are not fixes. "
+                               "Change your approach, not your words. Prove the fix with evidence.",
+                "evidence": "apology signal followed by rejection in the same ticket",
+            })
+            path.write_text("\n".join(json.dumps(l) for l in lessons) + "\n", encoding="utf-8")
+            self.log("hollow-apology detected: apology without fix")
+            print("hollow-apology detected: apology without fix", flush=True)
+        # Choice ledger: track good/bad choices per category and escalate measures.
+        ledger = insight.choice_ledger(events)
+        for cat, counts in ledger.items():
+            if counts["rejections"] >= 3:
+                level = insight.escalation_level(counts["rejections"])
+                measure = insight.get_measure(cat, level)
+                if measure:
+                    lessons.append({
+                        "category": f"escalation:{cat}",
+                        "instruction": measure,
+                        "evidence": f"{cat}: {counts['rejections']} rejections, {counts['good']} good choices",
+                    })
+            path.write_text("\n".join(json.dumps(l) for l in lessons) + ("\n" if lessons else ""), encoding="utf-8")
+        # Log audit: extract knowledge from verbose logs, then clear them.
+        log_path = self.home / "aak.log"
+        knowledge, log_text = insight.extract_knowledge_from_log(log_path)
+        if knowledge:
+            knowledge_path = self.home / "knowledge.jsonl"
+            knowledge_path.write_text("\n".join(json.dumps(k) for k in knowledge) + "\n", encoding="utf-8")
+            # Clear the log after extraction (logs are verbose, temporary, wasteful).
+            log_path.write_text("", encoding="utf-8")
         self.event("postmortem", lessons=len(lessons), patterns=len(patterns),
-                   top_category=analysis["top_category"], total_rejections=analysis["total_rejections"])
+                   top_category=analysis["top_category"], total_rejections=analysis["total_rejections"],
+                   hollow_apology=hollow, knowledge_patterns=len(knowledge))
         return analysis
 
     def init_repo(self):
@@ -249,9 +333,32 @@ class Engine:
                     lines.append(f"- {p['ticket']}: completed in {p['steps']} steps with {p['rejections']} rejections "
                                  f"using skills: {', '.join(p['skills'])}")
                 parts.append("\n".join(lines))
+        # Knowledge from log audit: patterns extracted from verbose logs.
+        knowledge_path = self.home / "knowledge.jsonl"
+        if knowledge_path.exists():
+            knowledge = [json.loads(line) for line in knowledge_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if knowledge:
+                lines = ["# KNOWLEDGE FROM LOG AUDIT (patterns extracted from past runs)"]
+                for k in knowledge[:5]:  # top 5 patterns
+                    lines.append(f"- Pattern (x{k['count']}): {k['signature']}")
+                parts.append("\n".join(lines))
+        # Decision framework: complexity assessment, simplicity preference, stub/laziness detection.
+        if ticket:
+            # Read the implementation code if it exists
+            impl_files = ticket.get("files", [])
+            code = ""
+            for f in impl_files:
+                path = self.root / f
+                if path.exists():
+                    code += path.read_text(encoding="utf-8") + "\n"
+            if code:
+                guidance = decision.apply_decision_framework(ticket, code)
+                formatted = decision.format_decision_guidance(guidance)
+                if formatted:
+                    parts.append(formatted)
         return "\n\n".join(parts)
 
-    def call_agent(self, text, interactive=False):
+    def call_agent(self, text, interactive=False, step_name=None):
         prompt_file = self.home / "prompt.md"
         prompt_file.write_text(text, encoding="utf-8")
         agent = self.cfg["agent"]
@@ -267,9 +374,16 @@ class Engine:
         payload = json.dumps({"message": text}) + "\n" if agent.get("json_pipe") else text
         argv[0] = shutil.which(argv[0]) or argv[0]  # finds .cmd shims on Windows
         try:
-            subprocess.run(argv, cwd=self.root, timeout=None if interactive else agent.get("timeout_seconds", 3600),
+            result = subprocess.run(argv, cwd=self.root, timeout=None if interactive else agent.get("timeout_seconds", 3600),
                            input=payload if piped else None, text=True, encoding="utf-8",
-                           stdin=None if interactive or piped else subprocess.DEVNULL)
+                           stdin=None if interactive or piped else subprocess.DEVNULL,
+                           capture_output=True)
+            # Scan agent output for signals (apology, frustration)
+            if result.stdout or result.stderr:
+                output_text = (result.stdout or "") + (result.stderr or "")
+                signals = insight.scan_signals(output_text)
+                for sig in signals:
+                    self.event("signal", signal=sig["kind"], evidence=sig["evidence"], step=step_name or "?")
         except subprocess.TimeoutExpired as err:
             raise Reject("The agent ran out of time. Do less per step.") from err
         except FileNotFoundError as err:
@@ -284,7 +398,7 @@ class Engine:
             before = self.protected_snapshot()
             try:
                 use = "diagnose" if failure and n == limit and skill == "implement" else skill
-                self.call_agent(self.prompt(use, task, failure, ticket), interactive)
+                self.call_agent(self.prompt(use, task, failure, ticket), interactive, step_name=name)
                 if self.head() != base:
                     git(self.root, "reset", "-q", "--soft", base)
                 after = {f: digest(self.root / f) for f in before}
@@ -306,6 +420,22 @@ class Engine:
                 self.event("step_rejected", step=name, skill=skill, attempt=n,
                            category=category, reason=failure.splitlines()[0])
                 (self.home / f"{name}-{n}.log").write_text(failure, encoding="utf-8")
+                
+                # Deterministic triage: classify and diagnose the failure
+                enforcement = self.cfg.get("enforcement", {})
+                if enforcement.get("triage", True):
+                    diagnosis = triage.diagnose_failure(failure)
+                    hypothesis = triage.generate_fix_hypothesis(diagnosis)
+                    triage_text = triage.format_sub_loop_guidance(diagnosis, hypothesis)
+                    triage_text += "\n\n" + triage.format_diagnosis(diagnosis)
+                    triage_text += "\n\n" + triage.format_fix_hypothesis(hypothesis)
+                    failure += "\n\n" + triage_text
+                    
+                    # Queue for parallel resolution if enabled
+                    if enforcement.get("parallel_triage", False) and name.endswith("-impl"):
+                        ticket_id = name.replace("-impl", "")
+                        self.queue_triage(ticket_id, failure)
+                
                 # Dynamic loop protection: same step + same category repeating is a loop.
                 # Inject a loop-specific instruction into the next attempt's failure text.
                 loops = gates.detect_loops(self.read_events(), threshold=2)
@@ -455,10 +585,24 @@ class Engine:
         def green(base, changed):
             gates.only_changed(changed, ticket["files"], "The implement step")
             gates.hygiene(self.root, base)
+            # Decision framework enforcement: catch stubs, laziness, and structural issues early
+            enforcement = self.cfg.get("enforcement", {})
+            if enforcement.get("decision_framework", True):
+                code_text = "\n".join((self.root / f).read_text(encoding="utf-8", errors="replace")
+                                      for f in changed if (self.root / f).is_file())
+                gates.enforce_decision_framework(self.root, ticket, code_text)
             for _ in range(2):  # twice: a result that changes between runs is a defect
                 code, out = sh(ticket["test_cmd"], self.root)
                 if code:
                     raise Reject(f"{ticket['test_cmd']} failed:\n{out[-4000:]}")
+                # Success verification: ensure the pass is real, not vacuous
+                enforcement = self.cfg.get("enforcement", {})
+                if enforcement.get("triage", True):
+                    test_code = "\n".join((self.root / f).read_text(encoding="utf-8", errors="replace")
+                                         for f in ticket.get("tests", []) if (self.root / f).is_file())
+                    is_real, reason = triage.verify_success(test_code, out)
+                    if not is_real:
+                        raise Reject(f"Test pass is vacuous: {reason}")
             gates.run_gates(self.root, config)
             self.locked_ok()
             if self.changed(base) != changed:
@@ -591,6 +735,9 @@ class Engine:
 
     def build(self):
         max_retries = self.cfg.get("enforcement", {}).get("blocker_retries", 1)
+        enforcement = self.cfg.get("enforcement", {})
+        parallel_enabled = enforcement.get("parallel_triage", False)
+        
         while True:
             tickets = gates.load_tickets(self.root)
             status = self.state["tickets"]
@@ -600,7 +747,21 @@ class Engine:
             todo.sort(key=lambda t: (t.get("phase", 0), t.get("priority", "P2"), t["id"]))
             if not todo:
                 return
-            ticket = todo[0]
+            
+            # Parallel execution: if triage is active, check if we can work on other tickets
+            triage_queue = self.get_triage_queue()
+            if parallel_enabled and triage_queue:
+                # Find a ticket that doesn't depend on triage tickets
+                for ticket in todo:
+                    if self.can_work_in_parallel(ticket["id"], triage_queue):
+                        break
+                else:
+                    # No parallel work available, wait for triage
+                    self.log("All remaining tickets depend on triage; waiting...")
+                    break
+            else:
+                ticket = todo[0]
+            
             tid = ticket["id"]
             if self.build_ticket(ticket):
                 status.setdefault(tid, {}).update(status="done", commit=self.head())

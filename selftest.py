@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
-"""Proves the driver's guards with a scripted fake agent. Run: python selftest.py"""
+"""Proves the driver's guards with a scripted fake agent. Run: python selftest.py
+
+Usage:
+  python selftest.py              # run all scenarios
+  python selftest.py --fast       # run only failed scenarios (from cache)
+  python selftest.py --verbose    # show full output for failures
+  python selftest.py --parallel N # run N scenarios in parallel (default: 4)
+  python selftest.py --cache      # cache results, skip unchanged scenarios
+"""
+import argparse
+import hashlib
 import json
 import os
 import pathlib
 import shutil
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -26,7 +37,10 @@ elif step.startswith("Read docs/intake.md. Write"):
     w("docs/research.md", "## Questions\nq\n## Findings\n- ok `python -V`\n")
 elif step.startswith("Write docs/spec.md"):
     extra = "This is production " + "ready.\n" if mode == "claim" and not rejected else ""
-    w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n" + extra)
+    if mode == "atomicity-bad" and not rejected:
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n- R-002: subtract\n  Accept: sub(5,3) is 2\n- R-003: multiply\n  Accept: mul(2,3) is 6\n" + extra)
+    else:
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n" + extra)
 elif step.startswith("Write docs/design.md"):
     w("docs/design.md", "".join(f"## {n}\nx\n" for n in ["Modules","Interfaces","Data","Errors","Determinism","Reuse","Testing"]))
 elif step.startswith("Create the project"):
@@ -41,9 +55,26 @@ elif step.startswith("Create the project"):
       + gate("test", f"{py} -B -m unittest discover -q", "tests/test__canary.py",
              "import unittest\nclass C(unittest.TestCase):\n    def test_no(self): self.fail()\n"))
 elif step.startswith("Write docs/tickets.json"):
-    w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
-        "files":["src/calc.py"],"tests":["tests/test_calc.py"],
-        "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
+    reqs = ["R-001","R-002","R-003"] if mode == "atomicity-bad" else ["R-001"]
+    if mode == "atomicity-bad" and not rejected:
+        # Giant ticket: 5 files, 3 reqs, complexity L, long goal -> atomicity score > 16
+        w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add everything","goal":"implement add subtract and multiply functions for the calculator with full error handling and edge cases","requirements":reqs,
+            "files":["src/calc.py","src/extra.py","src/util.py","src/helpers.py","src/math.py"],"tests":["tests/test_calc.py"],
+            "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[],"complexity":"L"}]))
+    else:
+        w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":reqs,
+            "files":["src/calc.py"],"tests":["tests/test_calc.py"],
+            "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
+elif step.startswith("Make the locked tests pass") and mode == "apology" and not rejected:
+    # Apology mode: agent apologizes then writes code that fails the test
+    print("sorry, my mistake. I will fix this.", flush=True)
+    w("src/calc.py", "def add(a, b):\n    return 999\n")
+elif step.startswith("Make the locked tests pass") and mode == "stub-code" and not rejected:
+    # Stub-code mode: agent writes code with stub patterns
+    w("src/calc.py", "def add(a, b):\n    # TODO: implement this\n    return 0\n")
+elif step.startswith("Make the locked tests pass") and mode == "triage" and not rejected:
+    # Triage mode: agent writes code that fails with assertion error
+    w("src/calc.py", "def add(a, b):\n    return a - b\n")  # Wrong operation
 elif step.startswith("Read docs/tickets.json"):
     bad = mode == "escalate-bad" and not rejected
     w("docs/escalations.json", json.dumps([{"id":"T-001","mode":"leap" if not bad else "vibes",
@@ -124,18 +155,104 @@ EXPECT = {  # mode: (exit code, text that must appear in the log)
     "crash": (0, "T-001: DONE"),
     "escalate-bad": (0, "not delusional enough"),
     "thinkthin": (0, "T-001: DONE"),
+    "atomicity-bad": (0, "atomicity score"),
+    "apology": (0, "hollow-apology"),
+    "stub-code": (0, "Forbidden text added"),
+    "triage": (0, "rejected"),
 }
 
 
+def compute_cache_key(mode):
+    """Compute a cache key for a test scenario based on relevant files."""
+    h = hashlib.sha256()
+    # Hash the FAKE script
+    h.update(FAKE.encode())
+    # Hash the EXPECT entry
+    h.update(json.dumps({"mode": mode, "expect": EXPECT[mode]}).encode())
+    # Hash relevant source files
+    for path in ["aak/engine.py", "aak/gates.py", "aak/insight.py", "aak/decision.py", "aak/core.py"]:
+        p = HERE / path
+        if p.exists():
+            h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def load_cache():
+    """Load test result cache."""
+    cache_path = HERE / ".selftest-cache.json"
+    if cache_path.exists():
+        try:
+            return json.loads(cache_path.read_text())
+        except Exception:
+            pass
+    return {}
+
+
+def save_cache(cache):
+    """Save test result cache."""
+    cache_path = HERE / ".selftest-cache.json"
+    cache_path.write_text(json.dumps(cache, indent=2))
+
+
+def run_scenario(mode, verbose=False):
+    """Run a single test scenario and return (mode, ok, log, report)."""
+    code, needle = EXPECT[mode]
+    got, log, report = run(mode)
+    ok = got == code and needle in log and ("PASS" in report)
+    return mode, ok, log, report
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Run selftest scenarios")
+    parser.add_argument("--fast", action="store_true", help="Only run failed scenarios from cache")
+    parser.add_argument("--verbose", action="store_true", help="Show full output for failures")
+    parser.add_argument("--parallel", type=int, default=4, help="Number of parallel scenarios")
+    parser.add_argument("--cache", action="store_true", help="Cache results, skip unchanged scenarios")
+    args = parser.parse_args()
+
+    cache = load_cache() if args.cache else {}
+    modes_to_run = []
+    
+    for mode in EXPECT:
+        if args.fast:
+            # Only run scenarios that failed in the cache
+            cached = cache.get(mode)
+            if cached and cached.get("ok"):
+                print(f"SKIP {mode} (cached pass)")
+                continue
+        if args.cache:
+            cache_key = compute_cache_key(mode)
+            cached = cache.get(mode)
+            if cached and cached.get("cache_key") == cache_key and cached.get("ok"):
+                print(f"SKIP {mode} (cached)")
+                continue
+        modes_to_run.append(mode)
+
+    if not modes_to_run:
+        print("All scenarios cached and passing. Use --fast to run only failures.")
+        return 0
+
     failed = 0
-    for mode, (code, needle) in EXPECT.items():
-        got, log, report = run(mode)
-        ok = got == code and needle in log and ("PASS" in report)
-        failed += not ok
-        print(f"{'PASS' if ok else 'FAIL'} {mode}")
-        if not ok:
-            print(log[-3000:], report[-1500:])
+    new_cache = {}
+    
+    # Run scenarios in parallel
+    with ThreadPoolExecutor(max_workers=args.parallel) as executor:
+        futures = {executor.submit(run_scenario, mode, args.verbose): mode for mode in modes_to_run}
+        for future in as_completed(futures):
+            mode, ok, log, report = future.result()
+            new_cache[mode] = {"ok": ok, "cache_key": compute_cache_key(mode)}
+            failed += not ok
+            print(f"{'PASS' if ok else 'FAIL'} {mode}")
+            if not ok and args.verbose:
+                print(log[-5000:], report[-2000:])
+            elif not ok:
+                print(log[-1000:], report[-500:])
+
+    if args.cache:
+        # Merge with existing cache
+        cache.update(new_cache)
+        save_cache(cache)
+
     print(f"{len(EXPECT) - failed}/{len(EXPECT)} scenarios behaved as expected")
     return 1 if failed else 0
 
