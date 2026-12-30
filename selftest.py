@@ -170,11 +170,86 @@ def compute_cache_key(mode):
     # Hash the EXPECT entry
     h.update(json.dumps({"mode": mode, "expect": EXPECT[mode]}).encode())
     # Hash relevant source files
-    for path in ["aak/engine.py", "aak/gates.py", "aak/insight.py", "aak/decision.py", "aak/core.py"]:
+    for path in ["aak/engine.py", "aak/gates.py", "aak/insight.py", "aak/decision.py", "aak/core.py",
+                 "aak/github.py", "aak/triage.py"]:
         p = HERE / path
         if p.exists():
             h.update(p.read_bytes())
     return h.hexdigest()[:16]
+
+
+def test_github_pure():
+    """Test github.py pure functions against a temporary git repo. Returns (ok, details)."""
+    import subprocess as _sp
+    sys.path.insert(0, str(HERE))
+    from aak import github
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="aak-github-"))
+    details = []
+    ok = True
+    try:
+        # Set up a git repo with two branches.
+        _sp.run(["git", "init", "-q", "-b", "main", str(tmp)], check=True, capture_output=True)
+        _sp.run(["git", "-C", str(tmp), "config", "user.email", "t@t"], check=True, capture_output=True)
+        _sp.run(["git", "-C", str(tmp), "config", "user.name", "t"], check=True, capture_output=True)
+        (tmp / "f.txt").write_text("one\n")
+        _sp.run(["git", "-C", str(tmp), "add", "."], check=True, capture_output=True)
+        _sp.run(["git", "-C", str(tmp), "commit", "-qm", "init"], check=True, capture_output=True)
+        _sp.run(["git", "-C", str(tmp), "branch", "feature"], check=True, capture_output=True)
+        (tmp / "f.txt").write_text("two\n")
+        _sp.run(["git", "-C", str(tmp), "commit", "-qam", "second"], check=True, capture_output=True)
+
+        # next_tag: no tags -> v0.1.0
+        tag = github.next_tag(tmp)
+        if tag != "v0.1.0":
+            ok = False; details.append(f"next_tag no-tags: got {tag}, want v0.1.0")
+        # next_tag: with tags -> bump patch
+        _sp.run(["git", "-C", str(tmp), "tag", "v1.2.3"], check=True, capture_output=True)
+        tag = github.next_tag(tmp)
+        if tag != "v1.2.4":
+            ok = False; details.append(f"next_tag v1.2.3: got {tag}, want v1.2.4")
+        # branch_has_unmerged_work: feature has no new commits vs main -> False
+        # (feature was branched before the second commit; main has the second commit)
+        # Actually: feature points at init, main points at second. main..feature = 0.
+        has = github.branch_has_unmerged_work(tmp, "feature", "main")
+        # feature is behind main, so no unmerged work from feature's perspective
+        if has is not False:
+            ok = False; details.append(f"branch_has_unmerged_work(feature,main): got {has}, want False")
+        # Create a branch with actual unmerged work
+        _sp.run(["git", "-C", str(tmp), "checkout", "-qb", "work"], check=True, capture_output=True)
+        (tmp / "f.txt").write_text("three\n")
+        _sp.run(["git", "-C", str(tmp), "commit", "-qam", "third"], check=True, capture_output=True)
+        has = github.branch_has_unmerged_work(tmp, "work", "main")
+        if has is not True:
+            ok = False; details.append(f"branch_has_unmerged_work(work,main): got {has}, want True")
+        # safe_delete_branch: refuses protected
+        ok2, msg = github.safe_delete_branch(tmp, "main", "main")
+        if ok2:
+            ok = False; details.append("safe_delete_branch(main): should refuse protected")
+        # safe_delete_branch: refuses unmerged
+        ok2, msg = github.safe_delete_branch(tmp, "work", "main")
+        if ok2:
+            ok = False; details.append("safe_delete_branch(work): should refuse unmerged")
+        # safe_delete_branch: deletes merged (feature is behind main, no unmerged work)
+        _sp.run(["git", "-C", str(tmp), "checkout", "-q", "main"], check=True, capture_output=True)
+        ok2, msg = github.safe_delete_branch(tmp, "feature", "main")
+        if not ok2:
+            ok = False; details.append(f"safe_delete_branch(feature): should delete merged, got {msg}")
+        # changelog_section: no changelog -> None
+        sec = github.changelog_section(tmp, "v1.2.3")
+        if sec is not None:
+            ok = False; details.append(f"changelog_section no-file: got {sec}, want None")
+        # changelog_section: with changelog -> extracts section
+        (tmp / "CHANGELOG.md").write_text("# Changelog\n\n## [1.2.3] - 2026-01-01\n\n### Added\n- thing\n\n## [1.2.2]\n\n### Fixed\n- other\n")
+        sec = github.changelog_section(tmp, "v1.2.3")
+        if sec is None or "thing" not in sec:
+            ok = False; details.append(f"changelog_section: got {sec!r}, want section with 'thing'")
+        # resolve_conflicts_easy: no conflicts -> False
+        ok2, msg = github.resolve_conflicts_easy(tmp)
+        if ok2:
+            ok = False; details.append("resolve_conflicts_easy no-conflicts: should return False")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return ok, "; ".join(details) if details else "all pure functions correct"
 
 
 def load_cache():
@@ -234,7 +309,12 @@ def main():
 
     failed = 0
     new_cache = {}
-    
+
+    # Test github pure functions (not a FAKE-agent scenario; runs directly)
+    gh_ok, gh_details = test_github_pure()
+    print(f"{'PASS' if gh_ok else 'FAIL'} github-pure: {gh_details}")
+    failed += not gh_ok
+
     # Run scenarios in parallel
     with ThreadPoolExecutor(max_workers=args.parallel) as executor:
         futures = {executor.submit(run_scenario, mode, args.verbose): mode for mode in modes_to_run}
@@ -253,7 +333,8 @@ def main():
         cache.update(new_cache)
         save_cache(cache)
 
-    print(f"{len(EXPECT) - failed}/{len(EXPECT)} scenarios behaved as expected")
+    total = len(EXPECT) + 1  # +1 for github-pure
+    print(f"{total - failed}/{total} checks behaved as expected")
     return 1 if failed else 0
 
 

@@ -6,7 +6,7 @@ import time
 
 import tomllib
 
-from . import decision, gates, insight, triage
+from . import decision, gates, github, insight, triage
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
@@ -742,17 +742,17 @@ class Engine:
             tickets = gates.load_tickets(self.root)
             status = self.state["tickets"]
             done = {t for t, s in status.items() if s.get("status") == "done"}
-            todo = [t for t in tickets if status.get(t["id"], {}).get("status") not in ("done", "blocked")
+            pending = [t for t in tickets if status.get(t["id"], {}).get("status") not in ("done", "blocked")
                     and set(t["depends"]) <= done]
-            todo.sort(key=lambda t: (t.get("phase", 0), t.get("priority", "P2"), t["id"]))
-            if not todo:
+            pending.sort(key=lambda t: (t.get("phase", 0), t.get("priority", "P2"), t["id"]))
+            if not pending:
                 return
             
             # Parallel execution: if triage is active, check if we can work on other tickets
             triage_queue = self.get_triage_queue()
             if parallel_enabled and triage_queue:
                 # Find a ticket that doesn't depend on triage tickets
-                for ticket in todo:
+                for ticket in pending:
                     if self.can_work_in_parallel(ticket["id"], triage_queue):
                         break
                 else:
@@ -760,7 +760,7 @@ class Engine:
                     self.log("All remaining tickets depend on triage; waiting...")
                     break
             else:
-                ticket = todo[0]
+                ticket = pending[0]
             
             tid = ticket["id"]
             if self.build_ticket(ticket):
@@ -790,7 +790,7 @@ class Engine:
                     self.postmortem()  # refresh lessons so the retry benefits from them
                     self.log(f"{tid}: BLOCKED (retry {retries + 1}/{max_retries}); retrying with lessons")
                     self.event("ticket_retry", ticket=tid, retry=retries + 1)
-                    # No status set: the ticket re-enters the todo list on the next loop.
+                    # No status set: the ticket re-enters the pending list on the next loop.
                 else:
                     status.setdefault(tid, {})["status"] = "blocked"
                     self.log(f"{tid}: BLOCKED; continuing with independent tickets")
@@ -884,5 +884,12 @@ class Engine:
         self.commit("aak: report")
         if final == "PASS":
             self.merge_back()
+            # Post-build GitHub automation: push, PR, cleanup. Safe by construction.
+            try:
+                actions = github.post_build_github(self.root, self)
+                for a in actions:
+                    self.log(f"github: {a}")
+            except Exception as e:
+                self.log(f"github: post-build automation failed: {e}")
         self.log("Report written to REPORT.md")
         return final == "PASS" and not unmet and not opened

@@ -1,0 +1,33 @@
+# Optional integrations for the Autonomous Agent Kit.
+#
+# Each entry declares an external capability source the kit can use when
+# present. The kit never requires an integration: every entry degrades to
+# the kit's own deterministic gates when the source is absent.
+#
+# Fields:
+#   capabilities — what the integration provides
+#   trigger      — when the kit should consult it
+#   source       — where it lives
+#   permissions  — what access it needs
+#   fallback     — what the kit does when it is absent
+
+[astack]
+capabilities = ["qa-skills", "repo-hygiene", "github-standards", "pattern-scan", "memory-curation"]
+trigger = "project enables astack integration or user selects an astack skill"
+source = "https://github.com/aliasfoxkde/AStack (skills/ catalog, MIT)"
+permissions = "read-source-and-write-report"
+fallback = "kit's own gates (gates.py, dogfood.py, selftest.py) remain authoritative"
+
+[astack.github-standard]
+capabilities = ["release-discipline", "actions-security"]
+trigger = "release or CI work in a repo using the astack integration"
+source = "AStack docs/GITHUB_OPERATING_STANDARD.md"
+permissions = "read-only"
+fallback = "kit's github.py release logic (version-only tags, changelog links, no tag re-pointing)"
+
+[tstack]
+capabilities = ["pr-workflow-insights"]
+trigger = "PR merge, babysit, or modernization work"
+source = "https://github.com/t3dotgg/tstack (reference only, insights adapted)"
+permissions = "read-only"
+fallback = "kit's github.py merge_gate/babysit_pr (adapted, not copied)"
