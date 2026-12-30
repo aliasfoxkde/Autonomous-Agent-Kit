@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for Autonomous Agent Kit
 # Stage 1: Build Rust accelerator
-FROM rust:1.75-slim as rust-builder
+FROM rust:1.85-slim AS rust-builder
 
 WORKDIR /build
 COPY rust-accelerator/ ./rust-accelerator/
