@@ -52,7 +52,7 @@ Full reference: [CLI Commands](https://github.com/aliasfoxkde/Autonomous-Agent-K
 - **Enforcement** — think analysis, ticket atomicity, Aegis, OpenCodifier, Amortyx. → [Enforcement](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Enforcement)
 - **Learning system** — post-mortem lessons, success patterns, domain detection, loop/spiral protection. → [Learning System](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Learning-System)
 - **Feedback loop** — audit feedback improves the project and the system itself. → [Feedback Loop](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Feedback-Loop)
-- **Skills and personas** — 26 skills, 4 domain personas. → [Skills and Personas](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Skills-and-Personas)
+- **Skills and personas** — 30 skills, 7 domain personas. → [Skills and Personas](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Skills-and-Personas)
 - **Red team harness** — attacks its own gates, hill-climbs defenses. → [Red Team Harness](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Red-Team-Harness)
 - **API and MCP** — HTTP API and MCP server for remote control. → [API and MCP](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/API-and-MCP)
 - **Docker** — containerized runs for isolation. → [Docker Deployment](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Docker-Deployment)

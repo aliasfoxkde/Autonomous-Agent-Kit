@@ -517,6 +517,7 @@ def postmortem_analysis(events):
     steps = {}          # step name -> {"attempts": n, "rejections": n, "categories": {...}}
     tickets = {"done": [], "blocked": [], "split": []}
     decisions = []
+    partial_deliveries = []  # tickets with partial delivery (missing files)
     for e in events:
         kind = e.get("kind")
         if kind == "step_rejected":
@@ -532,6 +533,8 @@ def postmortem_analysis(events):
             tickets[key].append(e.get("ticket"))
         elif kind == "decision":
             decisions.append(e)
+        elif kind == "partial_delivery":
+            partial_deliveries.append({"ticket": e.get("ticket"), "missing": e.get("missing", [])})
     total_rejections = sum(s["rejections"] for s in steps.values())
     hotspots = sorted(steps.items(), key=lambda kv: kv[1]["rejections"], reverse=True)
     top_category = None
@@ -542,6 +545,10 @@ def postmortem_analysis(events):
                 cats[c] = cats.get(c, 0) + n
         if cats:
             top_category = max(cats.items(), key=lambda kv: kv[1])[0]
+    # Completion+scope dual scoring: track both completion (tickets done) and scope discipline (partial deliveries).
+    # A change that lifts completion but drops scope discipline is flagged.
+    completion_score = len(tickets["done"])
+    scope_score = len(partial_deliveries)
     return {
         "steps": steps,
         "tickets": tickets,
@@ -549,6 +556,9 @@ def postmortem_analysis(events):
         "total_rejections": total_rejections,
         "hotspots": [(name, s["rejections"]) for name, s in hotspots if s["rejections"]],
         "top_category": top_category,
+        "partial_deliveries": partial_deliveries,
+        "completion_score": completion_score,
+        "scope_score": scope_score,
     }
 
 
@@ -685,6 +695,80 @@ def domain_guidance(domain):
                   "Test with missing config, invalid values, and different environments.",
     }
     return guidance.get(domain, "")
+
+
+# ---------- Stack selection: deterministic decision table ----------
+# Which stack to use is decided by keyword matching on the ticket, never by
+# model opinion. The table below is the single source of truth; the
+# stack-selection skill and the wiki page both point at it.
+STACK_TABLE = [
+    # (stack, keywords, guidance)
+    ("python", ["python", "ml", "machine learning", "ai", "data science", "prototype",
+                "prototyping", "scripting", "automation", "notebook", "pandas", "numpy"],
+     "Use Python 3.12+. Fast iteration: venv, pytest, ruff. Prefer the standard library; "
+     "pin dependencies in requirements.txt or pyproject.toml."),
+    ("rust", ["rust", "performance-critical", "optimized binary", "systems", "wasm",
+              "webassembly", "cli binary", "low-level", "memory safety"],
+     "Use Rust (stable toolchain). cargo build --release for optimized binaries. "
+     "Note: Blood/Blood-Anything is early pre-alpha and experimental only — do not "
+     "build production tooling on it. Prefer established crates; cargo test for gates."),
+    ("vite-react", ["vite", "react", "spa", "client-side", "csr", "frontend app",
+                    "single page", "static site"],
+     "Use Vite + React + TypeScript. Client-side rendering (CSR). Deploy static builds "
+     "to Cloudflare Pages, GitHub Pages, or Vercel. npm run build for production; "
+     "npm test for gates."),
+    ("nextjs", ["next.js", "nextjs", "ssr", "server-side rendering", "ssg",
+                "static site generation"],
+     "Use Next.js (App Router) or Vite with SSR. Server-side rendering for SEO. "
+     "Deploy to Vercel or a VPS. npm run build && npm start for production."),
+    ("fastapi", ["fastapi", "api", "rest", "backend", "web service", "endpoint"],
+     "Use FastAPI (Python) for iteration speed, or Axum (Rust) for performance. "
+     "OpenAPI docs automatic. pytest + httpx for gates."),
+    ("godot", ["godot", "game", "gdscript", "2d game", "3d game", "game engine"],
+     "Use Godot 4.x with GDScript. Headless testing: godot --headless. "
+     "Scene validation and screenshot capture pair with the vision skill."),
+    ("blender", ["blender", "bpy", "3d art", "animation", "rendering", "mesh",
+                 "3d modeling", "rigging"],
+     "Use Blender (bpy) for mesh, animation, and rendering. Headless: "
+     "blender --background --python script.py. Export glTF/FBX/PNG. "
+     "Complements model3d (sculta = B-rep CAD, Blender = mesh/animation)."),
+    ("sculta", ["sculta", "cad", "b-rep", "engineering", "parametric", "watertight"],
+     "Use sculta for B-rep CAD and engineering models. See the model3d skill. "
+     "Watertight and manifold checks are mandatory."),
+    ("tauri", ["tauri", "desktop app", "gui", "electron", "cross-platform desktop"],
+     "Use Tauri (Rust backend, small binaries) or Electron (complex UIs). "
+     "Tauri preferred for performance; Electron for ecosystem maturity."),
+]
+
+
+_STACK_PATTERNS = [(stack, [re.compile(r"\b" + re.escape(kw) + r"\b") for kw in keywords])
+                   for stack, keywords, _ in STACK_TABLE]
+
+
+def detect_stack(ticket):
+    """Detect the recommended stack from ticket goal, requirements, and files.
+    Returns a stack name or None. Deterministic word-boundary keyword matching."""
+    text = " ".join([
+        ticket.get("goal", ""),
+        " ".join(ticket.get("requirements", [])),
+        " ".join(ticket.get("files", [])),
+    ]).lower()
+    scores = {}
+    for stack, patterns in _STACK_PATTERNS:
+        score = sum(1 for rx in patterns if rx.search(text))
+        if score > 0:
+            scores[stack] = score
+    if not scores:
+        return None
+    return max(scores, key=scores.get)
+
+
+def stack_guidance(stack):
+    """Return stack-specific guidance text. Deterministic, no model opinions."""
+    for s, _, guidance in STACK_TABLE:
+        if s == stack:
+            return guidance
+    return ""
 
 
 # ---------- Decision framework validation ----------

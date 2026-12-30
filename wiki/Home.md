@@ -18,6 +18,7 @@ Start with the [README](https://github.com/aliasfoxkde/Autonomous-Agent-Kit#read
 - [Enforcement](Enforcement) — what is enforced in code, and the limits
 - [Tickets and Escalation](Tickets-and-Escalation) — priority, complexity, phases, delusional goals
 - [Skills and Personas](Skills-and-Personas) — the skills and personas
+- [Stack Selection](Stack-Selection) — deterministic stack decision table
 
 ## Going deeper
 

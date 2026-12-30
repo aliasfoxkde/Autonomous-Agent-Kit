@@ -35,8 +35,12 @@ Skills are markdown files in `skills/*/SKILL.md` that guide the agent through sp
 
 - **be-delusional**: Push goals by an order of magnitude (metric leap, radical subtraction, total systematization, exhaustive proof)
 - **browser**: Web automation with lightpanda
+- **browser-test**: End-to-end browser validation with Playwright
 - **vision**: OCR and image analysis
-- **model3d**: 3D model generation
+- **model3d**: 3D model generation with sculta (B-rep CAD)
+- **blender**: 3D modeling, animation, and rendering with bpy
+- **godot**: Headless game testing and scene validation
+- **stack-selection**: Deterministic stack decision table
 - **sandbox**: Sandboxed command execution with bwrap
 - **reverse-engineer**: Learn how existing software behaves, only where permitted
 - **pr-workflow**: Drive pull requests to merge with proof
@@ -52,6 +56,9 @@ Personas inject domain-specific guidance into every prompt. They shape how the a
 - **frontend**: UI components, state management, accessibility, responsiveness
 - **data**: ETL pipelines, data quality, analytics, visualization
 - **security**: Authentication, authorization, cryptography, vulnerability scanning
+- **python**: ML, data science, prototyping, automation
+- **rust**: Performance-critical binaries, systems, WASM
+- **web**: Frontend (CSR/SSR), backend APIs, deployment
 
 ### Custom personas
 
@@ -82,6 +89,6 @@ This copies `skills/` and `personas/` to `~/.agents/` for your agent to read.
 
 ---
 
-[← Tickets and Escalation](Tickets-and-Escalation) · [Home](Home) · [Custom Skills →](Custom-Skills)
+[← Tickets and Escalation](Tickets-and-Escalation) · [Home](Home) · [Stack Selection →](Stack-Selection)
 
 *AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*
