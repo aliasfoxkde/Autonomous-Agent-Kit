@@ -478,16 +478,18 @@ class Engine:
             check(self.root)
         self.stage(name, skill, task, gate, **kw)
 
-    def grill(self, assume):
+    def grill(self, interview=False):
+        """Run the grill stage. Autonomous by default; interview mode is opt-in."""
         docs = ["docs/intake.md", "docs/glossary.md", "docs/adr/**"]
-        if assume:
-            task = ("No human is available. Read docs/idea.md and write docs/intake.md. Take the conservative, "
-                    "reversible choice for each gap and list every one under '## Assumptions'.")
-            self.docs_stage("grill", "grill", task, docs, gates.intake)
-        else:
+        if interview:
             task = ("Read docs/idea.md, then interview the human as the skill says. Write docs/intake.md as answers "
                     "arrive. Finish only when the human confirms; then exit.")
             self.docs_stage("grill", "grill", task, docs, gates.intake, interactive=True, tries=2)
+        else:
+            task = ("Read docs/idea.md and write docs/intake.md autonomously. Take the conservative, "
+                    "reversible choice for each gap and list every one under '## Assumptions'. "
+                    "The human will review after completion, not during.")
+            self.docs_stage("grill", "grill", task, docs, gates.intake)
 
     def plan(self):
         self.docs_stage("research", "research", "Read docs/intake.md. Write docs/research.md. If the intake names "
@@ -831,6 +833,103 @@ class Engine:
             if not added:
                 return
             self.build()
+
+    def process_feedback(self):
+        """Process user feedback from docs/feedback.jsonl and improve the project."""
+        feedback_path = self.root / "docs" / "feedback.jsonl"
+        if not feedback_path.exists():
+            self.log("No feedback file found; skipping feedback processing")
+            return
+        
+        try:
+            feedback_lines = feedback_path.read_text(encoding="utf-8").splitlines()
+            feedback_items = [json.loads(line) for line in feedback_lines if line.strip()]
+        except (json.JSONDecodeError, OSError) as e:
+            self.log(f"Could not parse feedback file: {e}")
+            return
+        
+        if not feedback_items:
+            self.log("Feedback file is empty; nothing to process")
+            return
+        
+        self.log(f"Processing {len(feedback_items)} feedback items")
+        
+        # Process each feedback item
+        for item in feedback_items:
+            if item.get("resolution"):  # Already processed
+                continue
+            
+            category = item.get("category", "unknown")
+            description = item.get("description", "")
+            ticket_id = item.get("ticket")
+            
+            self.log(f"Processing feedback: [{category}] {description[:100]}")
+            
+            # For now, just log the feedback. Full implementation would:
+            # 1. Create a ticket for the feedback
+            # 2. Build the ticket
+            # 3. Mark the feedback as resolved
+            # This is a placeholder for the full feedback loop.
+        
+        self.log("Feedback processing complete (placeholder implementation)")
+
+    def reflect(self):
+        """Analyze the run's events and feedback to extract lessons."""
+        self.log("Running reflection analysis")
+        
+        # Load events
+        events = self.read_events()
+        if not events:
+            self.log("No events found; skipping reflection")
+            return
+        
+        # Load feedback if it exists
+        feedback_path = self.root / "docs" / "feedback.jsonl"
+        feedback_items = []
+        if feedback_path.exists():
+            try:
+                feedback_lines = feedback_path.read_text(encoding="utf-8").splitlines()
+                feedback_items = [json.loads(line) for line in feedback_lines if line.strip()]
+            except (json.JSONDecodeError, OSError):
+                pass
+        
+        # Analyze patterns
+        analysis = gates.postmortem_analysis(events)
+        
+        # Write reflections to the project (not the worktree)
+        reflections_path = self.project / "docs" / "reflections.jsonl"
+        reflections = []
+        
+        # Reflection 1: Most-rejected step category
+        if analysis["top_category"]:
+            reflections.append({
+                "timestamp": time.time(),
+                "run_id": str(self.head())[:8],
+                "category": analysis["top_category"],
+                "root_cause": f"Step category '{analysis['top_category']}' was rejected {analysis['total_rejections']} times",
+                "prevention": f"Review and improve the skill or gate for '{analysis['top_category']}' rejections",
+                "system_change": f"Update skills or gates related to '{analysis['top_category']}'"
+            })
+        
+        # Reflection 2: Hotspots
+        for name, count in analysis["hotspots"][:3]:
+            reflections.append({
+                "timestamp": time.time(),
+                "run_id": str(self.head())[:8],
+                "category": "hotspot",
+                "root_cause": f"{name} was rejected {count} times",
+                "prevention": f"Investigate why {name} keeps failing",
+                "system_change": f"Review {name} for improvements"
+            })
+        
+        # Write reflections
+        if reflections:
+            with reflections_path.open("w", encoding="utf-8") as f:
+                for r in reflections:
+                    f.write(json.dumps(r) + "\n")
+            self.log(f"Wrote {len(reflections)} reflections to {reflections_path}")
+        else:
+            self.log("No reflections generated")
 
     def merge_back(self):
         """Fast-forward the finished work into the checkout's branch; never force, never merge dirty."""

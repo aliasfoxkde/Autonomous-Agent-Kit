@@ -29,7 +29,7 @@ P = pathlib.Path
 def w(path, body):
     P(path).parent.mkdir(parents=True, exist_ok=True); P(path).write_text(body)
 mode = sys.argv[1]
-if step.startswith("No human"):
+if step.startswith("Read docs/idea.md and write docs/intake.md autonomously"):
     names = ["Goal","Users","Must have","Out of scope","Stack and platforms","Constraints",
              "Definition of done","References and permissions","Decisions","Assumptions"]
     w("docs/intake.md", "".join(f"## {n}\nnone\n" for n in names))
@@ -127,12 +127,12 @@ def run(mode):
     (project / "docs" / "idea.md").write_text("A calculator.\n")
     env = {**os.environ, "AAK_STATE_HOME": str(tmp / "state"), "PYTHONDONTWRITEBYTECODE": "1"}
     import subprocess
-    r = subprocess.run([sys.executable, "aak.py", "run", "--assume"], cwd=project, env=env,
+    r = subprocess.run([sys.executable, "aak.py", "run"], cwd=project, env=env,
                        capture_output=True, text=True, timeout=300)
     report = project / "REPORT.md"
     if mode == "crash":
         first = r.stdout
-        r = subprocess.run([sys.executable, "aak.py", "run", "--assume"], cwd=project, env=env,
+        r = subprocess.run([sys.executable, "aak.py", "run"], cwd=project, env=env,
                            capture_output=True, text=True, timeout=300)
         r.stdout = first + r.stdout
     result = (r.returncode, r.stdout + r.stderr, report.read_text() if report.exists() else "")
