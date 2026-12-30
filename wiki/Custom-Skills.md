@@ -105,6 +105,6 @@ This copies all skills (including custom ones) to `~/.agents/`.
 
 ---
 
-[← Skills and Personas](Skills-and-Personas) · [Home](Home) · [Learning System →](Learning-System)
+[← Stack Selection](Stack-Selection) · [Home](Home) · [Learning System →](Learning-System)
 
 *AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

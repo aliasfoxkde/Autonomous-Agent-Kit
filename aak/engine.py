@@ -311,6 +311,12 @@ class Engine:
                 guidance = gates.domain_guidance(domain)
                 if guidance:
                     parts.append(f"# DOMAIN GUIDANCE ({domain})\n{guidance}")
+            # Stack-aware guidance: detect the recommended stack and inject it.
+            stack = gates.detect_stack(ticket)
+            if stack:
+                guidance = gates.stack_guidance(stack)
+                if guidance:
+                    parts.append(f"# STACK GUIDANCE ({stack})\n{guidance}")
         parts.append("# YOUR STEP\n" + task)
         if failure:
             parts.append("# THE PREVIOUS ATTEMPT WAS REJECTED AND UNDONE\n" + failure[-6000:]
@@ -688,11 +694,18 @@ class Engine:
         if code != 0:
             self.log(f"{ticket['id']}: verify failed: tests do not pass: {out[-500:]}")
             return False
-        # 2. At least one of the ticket's named files must have been created or changed.
+        # 2. All of the ticket's named files must have been created or changed (partial-delivery detection).
         changed = self.changed(start)
         named = set(ticket.get("files", []))
-        if not (named & set(changed)):
+        touched = named & set(changed)
+        if not touched:
             self.log(f"{ticket['id']}: verify failed: no named files were touched")
+            return False
+        # Partial-delivery: if the ticket names multiple files, all must be touched.
+        if len(named) > 1 and len(touched) < len(named):
+            missing = named - touched
+            self.log(f"{ticket['id']}: verify failed: partial delivery; missing files: {sorted(missing)}")
+            self.event("partial_delivery", ticket=ticket["id"], missing=sorted(missing))
             return False
         # 3. The think plan must exist if the think step was required.
         if self.cfg.get("enforcement", {}).get("think", True):
@@ -976,9 +989,15 @@ class Engine:
         pm_lines = [f"- Total rejections: {analysis['total_rejections']}",
                     f"- Top failure category: {analysis['top_category'] or 'none'}",
                     f"- Tickets done: {len(analysis['tickets']['done'])}, blocked: {len(analysis['tickets']['blocked'])}, "
-                    f"split: {len(analysis['tickets']['split'])}"]
+                    f"split: {len(analysis['tickets']['split'])}",
+                    f"- Completion score: {analysis['completion_score']}, scope score: {analysis['scope_score']}"]
         for name, count in analysis["hotspots"][:5]:
             pm_lines.append(f"- Hotspot: {name} rejected {count} times")
+        # Partial-delivery detection: tickets that named multiple files but only touched some.
+        if analysis["partial_deliveries"]:
+            pm_lines.append(f"- Partial deliveries detected: {len(analysis['partial_deliveries'])}")
+            for pd in analysis["partial_deliveries"][:5]:
+                pm_lines.append(f"  - {pd['ticket']}: missing {pd['missing']}")
         text = ["# AAK report", "", f"Commit checked: `{self.head()}`", f"All gates and canaries: {final}", "",
                 "| Ticket | Title | Requirements | Status |", "|---|---|---|---|", *rows, "",
                 f"Requirements with unfinished tickets: {', '.join(unmet) or 'none'}", "",
