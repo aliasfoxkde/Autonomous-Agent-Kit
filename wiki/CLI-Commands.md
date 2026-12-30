@@ -22,14 +22,15 @@ Options:
 
 ### run
 
-Interview, then build unattended.
+Build autonomously, end to end.
 
 ```bash
-aak run [--assume]
+aak run [--interview]
 ```
 
 Options:
-- `--assume`: skip the interview, record assumptions
+- `--interview`: interview the human first (opt-in; the default is fully autonomous)
+- `--assume`: deprecated; autonomous is the default
 
 ### status
 
@@ -69,6 +70,22 @@ Run the project's gates and canaries once.
 
 ```bash
 aak gates [--path DIR]
+```
+
+### feedback
+
+Process user feedback from `docs/feedback.jsonl`.
+
+```bash
+aak feedback [--path DIR]
+```
+
+### reflect
+
+Analyze run events and feedback; write `docs/reflections.jsonl`.
+
+```bash
+aak reflect [--path DIR]
 ```
 
 ## API and MCP
@@ -147,7 +164,8 @@ Options:
 - `--sandbox`: run gates in sandbox (requires bwrap)
 - `--ledger`: write iteration metrics to JSON file
 
-## Next steps
+---
 
-- [Configuration Reference](Configuration-Reference)
-- [Troubleshooting](Troubleshooting)
+[← Configuration Reference](Configuration-Reference) · [Home](Home) · [Architecture →](Architecture)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

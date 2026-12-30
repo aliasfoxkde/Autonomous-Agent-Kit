@@ -163,7 +163,8 @@ echo '{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}' | aak mcp
 echo '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "status"}}' | aak mcp
 ```
 
-## Next steps
+---
 
-- [Docker Deployment](Docker-Deployment)
-- [CLI Commands](CLI-Commands)
+[← Optional Tools](Optional-Tools) · [Home](Home) · [Docker Deployment →](Docker-Deployment)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

@@ -27,7 +27,7 @@ Deterministic checks that run after each step:
 ### Skills (`skills/*/SKILL.md`)
 
 Markdown instructions that guide the agent through specific tasks:
-- `grill`: interview the user
+- `grill`: autonomous intake (interview is opt-in)
 - `research`: investigate the problem space
 - `spec`: write the specification
 - `design`: create the design
@@ -50,9 +50,9 @@ Domain-specific guidance injected into every prompt:
 ## Build flow
 
 ```
-grill (you answer) → research → spec → design → scaffold → tickets → escalate
+grill (autonomous) → research → spec → design → scaffold → tickets → escalate
    → per ticket: think → failing tests → implement → gates → review → commit
-   → audit → postmortem → REPORT.md
+   → audit → reflect → postmortem → REPORT.md
 ```
 
 Each step runs in a fresh agent session. The driver validates the output and undoes any step that fails its checks.
@@ -70,8 +70,8 @@ State lives in `~/.aak/<project>/`:
 
 The build runs in a git worktree. Your checkout stays at its last good state; a passing run is fast-forwarded back into your branch.
 
-## Next steps
+---
 
-- [Gates and Checks](Gates-and-Checks)
-- [Skills and Personas](Skills-and-Personas)
-- [Learning System](Learning-System)
+[← CLI Commands](CLI-Commands) · [Home](Home) · [Gates and Checks →](Gates-and-Checks)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

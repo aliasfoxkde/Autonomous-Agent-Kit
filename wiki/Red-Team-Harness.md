@@ -101,7 +101,8 @@ After 2 iterations:
   - `constant-impl`: semantic, needs mutation testing
   - `split-token-todo`: cross-line token defeats line-based regex
 
-## Next steps
+---
 
-- [API and MCP](API-and-MCP)
-- [Docker Deployment](Docker-Deployment)
+[← Feedback Loop](Feedback-Loop) · [Home](Home) · [Optional Tools →](Optional-Tools)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

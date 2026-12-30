@@ -9,10 +9,10 @@ Skills are markdown files in `skills/*/SKILL.md` that guide the agent through sp
 
 ### Core skills
 
-- **grill**: Interview the user to understand the goal
+- **grill**: Autonomous intake — close every gap, record assumptions (interview is opt-in)
 - **research**: Investigate the problem space, find existing solutions
 - **spec**: Write the specification (what, not how)
-- **design**: Create the design (how)
+- **codebase-design**: Create the design (how)
 - **scaffold**: Set up the project structure
 - **tickets**: Generate atomic tickets (≤16 points, ≤2 files, ≤2 requirements)
 - **think**: Analyze before coding (understanding, approach, risks, test strategy, done when)
@@ -20,6 +20,16 @@ Skills are markdown files in `skills/*/SKILL.md` that guide the agent through sp
 - **implement**: Write the code
 - **code-review**: Review the implementation
 - **audit**: Final quality check
+- **standards**: Code quality rules applied to every step
+
+### Improvement skills
+
+- **diagnose**: Find the root cause after repeated failure
+- **hill-climb**: Improve one measurable thing at a time, keep gains, revert losses
+- **loop-engineering**: Design repeatable loops with stop conditions and budgets
+- **audit-feedback**: Process user feedback after audit; fix project, extract lessons
+- **reflect**: Analyze run events and write reflections
+- **system-refine**: Propose and validate system improvements from feedback patterns
 
 ### Specialized skills
 
@@ -28,6 +38,8 @@ Skills are markdown files in `skills/*/SKILL.md` that guide the agent through sp
 - **vision**: OCR and image analysis
 - **model3d**: 3D model generation
 - **sandbox**: Sandboxed command execution with bwrap
+- **reverse-engineer**: Learn how existing software behaves, only where permitted
+- **pr-workflow**: Drive pull requests to merge with proof
 - **redteam**: Adversarial harness for testing gates
 
 ## Personas
@@ -68,7 +80,8 @@ aak install
 
 This copies `skills/` and `personas/` to `~/.agents/` for your agent to read.
 
-## Next steps
+---
 
-- [Learning System](Learning-System)
-- [Custom Skills](Custom-Skills)
+[← Tickets and Escalation](Tickets-and-Escalation) · [Home](Home) · [Custom Skills →](Custom-Skills)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

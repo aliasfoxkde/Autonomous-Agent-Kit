@@ -37,7 +37,8 @@ python selftest.py
 
 This runs 19 checks with a fake agent, no model needed. All should pass.
 
-## Next steps
+---
 
-- [First Project](First-Project)
-- [Configuration](Configuration)
+[Home](Home) · [First Project →](First-Project)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

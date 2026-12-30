@@ -137,7 +137,8 @@ What the agent must do.
 - `GHIDRA_INSTALL_DIR`: Ghidra installation directory
 - `IDA_PATH`: IDA installation directory
 
-## Next steps
+---
 
-- [Troubleshooting](Troubleshooting)
-- [FAQ](FAQ)
+[← Configuration](Configuration) · [Home](Home) · [CLI Commands →](CLI-Commands)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

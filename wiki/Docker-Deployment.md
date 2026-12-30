@@ -64,7 +64,8 @@ The Dockerfile uses a multi-stage build:
 
 This keeps the final image small (~200MB) while including the compiled Rust accelerator.
 
-## Next steps
+---
 
-- [CLI Commands](CLI-Commands)
-- [Red Team Harness](Red-Team-Harness)
+[← API and MCP](API-and-MCP) · [Home](Home) · [Troubleshooting →](Troubleshooting)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

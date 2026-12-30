@@ -113,7 +113,8 @@ cat ~/.aak/<project>/state.json | jq .
 3. Read `docs/redteam.md` for gate details
 4. Check GitHub issues: https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues
 
-## Next steps
+---
 
-- [FAQ](FAQ)
-- [CLI Commands](CLI-Commands)
+[← Docker Deployment](Docker-Deployment) · [Home](Home) · [FAQ →](FAQ)
+
+*AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*
