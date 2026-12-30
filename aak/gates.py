@@ -4,7 +4,8 @@ import re
 
 import tomllib
 
-from .core import Reject, git, glob_regex, matches, sh
+from .cache import cache_get, cache_put, content_key
+from .core import Reject, digest, git, glob_regex, matches, sh
 
 SUPPRESSIONS = re.compile(
     r"(#\s*noqa|#\s*type:\s*ignore|#\s*pylint:\s*disable|eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error"
@@ -375,11 +376,20 @@ def changed_source_files(root, changed):
 
 def aegis_scan_incremental(root, changed, baseline=None, severities=AEGIS_SEVERITIES):
     """Scan only the changed source files. Returns (finding_lines, scanned_count).
-    Empty when aegis is absent or nothing changed — the fast happy path skips the scan."""
+    Empty when aegis is absent or nothing changed — the fast happy path skips the scan.
+    Per-file results are cached by content digest: a file whose contents are
+    unchanged reuses its stored scan, so only changed files are re-scanned."""
     paths = changed_source_files(root, changed)
     if not paths:
         return [], 0
-    findings = aegis_scan(root, paths, baseline)
+    findings = []
+    for p in paths:
+        key = content_key("aegis", p, digest(root / p) or "", baseline or "")
+        hit = cache_get(root, key)
+        if hit is None:
+            hit = aegis_scan(root, [p], baseline)
+            cache_put(root, key, hit)
+        findings.extend(hit)
     bad = [f for f in findings if f.get("severity") in severities]
     lines = [f"{f.get('pattern')} [{f.get('severity')}] at {f.get('location', {}).get('file')}:"
              f"{f.get('location', {}).get('line')} - {f.get('description')}" for f in bad[:20]]
@@ -398,9 +408,15 @@ def opencodifier_available():
 
 
 def _oc_decide(request, root):
-    """Run one opencodifier decide call; return the parsed response or None."""
+    """Run one opencodifier decide call; return the parsed response or None.
+    Responses are cached by request digest: an identical request reuses the
+    stored decision instead of re-invoking the CLI."""
     if not opencodifier_available():
         return None
+    key = content_key("opencodifier", json.dumps(request, sort_keys=True))
+    hit = cache_get(root, key)
+    if hit is not None:
+        return hit
     import tempfile, os
     fd, path = tempfile.mkstemp(suffix=".json", dir=str(root))
     try:
@@ -409,7 +425,7 @@ def _oc_decide(request, root):
         code, out = sh(f"opencodifier decide -i '{path}' --abstain-is-success", cwd=str(root))
         if code != 0:
             return None
-        return json.loads(out)
+        resp = json.loads(out)
     except (json.JSONDecodeError, OSError):
         return None
     finally:
@@ -417,6 +433,8 @@ def _oc_decide(request, root):
             os.unlink(path)
         except OSError:
             pass
+    cache_put(root, key, resp)
+    return resp
 
 
 def opencodifier_stub_check(root, code_text):
@@ -560,6 +578,37 @@ def postmortem_analysis(events):
         "completion_score": completion_score,
         "scope_score": scope_score,
     }
+
+
+# ---------- Triage-driven improvement ----------
+# Every step rejection is triaged (aak/triage.py) and the diagnosis is recorded
+# as an event. Recurring diagnoses become persistent lessons injected into
+# future prompts: the system improves from its own observed failures.
+def triage_summary(events):
+    """Count triage diagnoses by failure type. Deterministic, from observed events."""
+    counts = {}
+    for e in events:
+        if e.get("kind") == "triage":
+            ft = e.get("failure_type", "unknown")
+            counts[ft] = counts.get(ft, 0) + 1
+    return counts
+
+
+def triage_lessons(events, threshold=2):
+    """Lessons from recurring triage diagnoses. A failure type diagnosed at
+    least threshold times becomes a persistent instruction for future runs."""
+    counts = triage_summary(events)
+    lessons = []
+    for ft, n in sorted(counts.items()):
+        if n >= threshold:
+            lessons.append({
+                "category": f"triage:{ft}",
+                "instruction": f"The triage diagnosed '{ft}' failures {n} times. Address the "
+                               f"root cause of '{ft}' failures before resubmitting; repeating "
+                               f"the same approach produces the same diagnosis.",
+                "evidence": f"triage: {ft} x{n}",
+            })
+    return lessons
 
 
 # ---------- Loop and spiral protection ----------

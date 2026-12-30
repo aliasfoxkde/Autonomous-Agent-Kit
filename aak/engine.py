@@ -193,6 +193,18 @@ class Engine:
                 "instruction": gates.spiral_intervention(level),
                 "evidence": f"spiral: {prefix} failed across {level} steps: {sorted(steps)}",
             })
+        # Triage-driven improvement: recurring failure diagnoses become lessons.
+        lessons.extend(gates.triage_lessons(events))
+        # Partial delivery: a ticket named files but only some were touched.
+        partial = [e for e in events if e.get("kind") == "partial_delivery"]
+        if partial:
+            lessons.append({
+                "category": "partial-delivery",
+                "instruction": "A ticket named multiple files but only some were touched. "
+                               "Deliver every file named in the ticket in one pass; partial "
+                               "delivery is rejected and the ticket is retried.",
+                "evidence": f"partial deliveries: {[e.get('ticket') for e in partial]}",
+            })
         path = self.home / "lessons.jsonl"
         path.write_text("\n".join(json.dumps(l) for l in lessons) + ("\n" if lessons else ""), encoding="utf-8")
         # Success patterns: extract what worked from completed tickets.
@@ -431,6 +443,12 @@ class Engine:
                 enforcement = self.cfg.get("enforcement", {})
                 if enforcement.get("triage", True):
                     diagnosis = triage.diagnose_failure(failure)
+                    # Record the diagnosis as an event: recurring diagnoses become
+                    # persistent lessons (gates.triage_lessons) in future runs.
+                    self.event("triage", step=name,
+                               failure_type=getattr(diagnosis.failure_type, "value",
+                                                    str(diagnosis.failure_type)),
+                               cause=diagnosis.likely_cause or "")
                     hypothesis = triage.generate_fix_hypothesis(diagnosis)
                     triage_text = triage.format_sub_loop_guidance(diagnosis, hypothesis)
                     triage_text += "\n\n" + triage.format_diagnosis(diagnosis)
@@ -993,6 +1011,10 @@ class Engine:
                     f"- Completion score: {analysis['completion_score']}, scope score: {analysis['scope_score']}"]
         for name, count in analysis["hotspots"][:5]:
             pm_lines.append(f"- Hotspot: {name} rejected {count} times")
+        triage_counts = gates.triage_summary(self.read_events())
+        if triage_counts:
+            pm_lines.append("- Triage diagnoses: "
+                            + ", ".join(f"{k} x{v}" for k, v in sorted(triage_counts.items())))
         # Partial-delivery detection: tickets that named multiple files but only touched some.
         if analysis["partial_deliveries"]:
             pm_lines.append(f"- Partial deliveries detected: {len(analysis['partial_deliveries'])}")
