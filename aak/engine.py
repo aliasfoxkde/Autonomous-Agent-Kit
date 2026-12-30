@@ -6,7 +6,7 @@ import time
 
 import tomllib
 
-from . import decision, gates, github, insight, triage
+from . import decision, gates, github, insight, quality, triage
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
@@ -445,6 +445,16 @@ class Engine:
                                 f"multiple times. Change your approach entirely. Do not repeat "
                                 f"the same strategy. If you cannot make progress, write a proof "
                                 f"of what is blocking you.")
+                
+                # Quality dimension checks: detect failures across performance, output quality,
+                # context efficiency, edge cases, memory, and other dimensions.
+                if enforcement.get("quality_checks", True):
+                    quality_result = quality.run_quality_improvement(self.root, base)
+                    if quality_result["summary"]["total_failures"] > 0:
+                        # Inject quality failure summary into the failure text
+                        failure += f"\n\nQUALITY DIMENSION FAILURES DETECTED: {quality_result['summary']['total_failures']}\n"
+                        for f in quality_result["failures"][:5]:  # Show first 5
+                            failure += f"- [{f.dimension.value}] {f.category}: {f.description}\n"
                 if interactive:  # keep the human's answers; the next session repairs the file
                     git(self.root, "reset", "-q")
                 else:

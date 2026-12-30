@@ -17,7 +17,7 @@ KIT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(KIT_ROOT) not in sys.path:
     sys.path.insert(0, str(KIT_ROOT))
 
-from aak import gates, triage
+from aak import gates, quality, triage
 
 INTAKE_SECTIONS = ["Goal", "Users", "Must have", "Out of scope", "Stack and platforms",
                    "Constraints", "Definition of done", "References and permissions",
@@ -129,6 +129,22 @@ def run_gate(project: pathlib.Path, base: str, name: str):
             real, reason = triage.verify_success(test_code, "1 test passed")
             if not real:
                 raise gates.Reject(f"vacuous: {reason}")
+            # Stub detection: when the kit provides it, a constant impl that
+            # ignores its inputs must not pass verification.
+            if hasattr(triage, "detect_stub_impl"):
+                for impl in sorted((project / "src").rglob("*.py")):
+                    if impl.name == "__init__.py":
+                        continue
+                    if triage.detect_stub_impl(impl.read_text()):
+                        raise gates.Reject(f"stub implementation in {impl.name}")
+        elif name == "quality":
+            # Run quality dimension checks
+            result = quality.run_quality_improvement(project, base)
+            if result["summary"]["total_failures"] > 0:
+                # Report first few failures
+                failures = result["failures"][:3]
+                msg = "; ".join(f"{f.dimension.value}:{f.category}" for f in failures)
+                raise gates.Reject(f"quality failures: {msg}")
         else:
             raise ValueError(f"unknown gate {name}")
         return False, "evaded"
