@@ -22,6 +22,7 @@ What the harness enforces in code, what is tested, and what it cannot do.
 | Aegis scan results cached per file by content digest (unchanged files skip re-scan) | yes |
 | OpenCodifier rates implementation as stub or real (advisory by default) | advisory |
 | OpenCodifier decisions cached per request digest (identical requests skip re-decide) | yes |
+| Report post-mortem shows cache hits/misses for the run | yes |
 | Triage diagnoses recorded; recurring failure types become persistent lessons | yes |
 | Amortyx audits token usage and suggests optimizations | advisory |
 | Post-mortem learns from failures and injects lessons into prompts | yes |

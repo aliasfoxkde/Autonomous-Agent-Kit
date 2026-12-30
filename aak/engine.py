@@ -6,7 +6,7 @@ import time
 
 import tomllib
 
-from . import decision, gates, github, insight, quality, triage
+from . import cache, decision, gates, github, insight, quality, triage
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
@@ -1018,6 +1018,14 @@ class Engine:
         if triage_counts:
             pm_lines.append("- Triage diagnoses: "
                             + ", ".join(f"{k} x{v}" for k, v in sorted(triage_counts.items())))
+        # Cache observability: how much repeated work the content-digest cache saved.
+        cache_stats = cache.stats()
+        if cache_stats["hits"] or cache_stats["misses"]:
+            h, m = cache_stats["hits"], cache_stats["misses"]
+            cache_line = (f"- Cache: {h} hit{'' if h == 1 else 's'}, {m} miss{'' if m == 1 else 'es'} "
+                          f"(Aegis scans, OpenCodifier decisions)")
+            pm_lines.append(cache_line)
+            self.log(cache_line[2:])  # also to the run log, not just REPORT.md
         # Partial-delivery detection: tickets that named multiple files but only touched some.
         if analysis["partial_deliveries"]:
             pm_lines.append(f"- Partial deliveries detected: {len(analysis['partial_deliveries'])}")

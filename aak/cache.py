@@ -12,6 +12,16 @@ import json
 from .core import state_dir
 
 
+# Process-wide hit/miss counters. The engine is one process per run, so the
+# report can surface how much work the cache saved.
+_STATS = {"hits": 0, "misses": 0}
+
+
+def stats():
+    """Return a copy of the hit/miss counters."""
+    return dict(_STATS)
+
+
 def cache_dir(root):
     """Cache directory for this project, outside the worktree."""
     return state_dir(root) / "cache"
@@ -30,11 +40,15 @@ def cache_get(root, key):
     """Return the cached value for key, or None on miss or corrupt entry."""
     path = cache_dir(root) / f"{key}.json"
     if not path.is_file():
+        _STATS["misses"] += 1
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
+        _STATS["misses"] += 1
         return None
+    _STATS["hits"] += 1
+    return value
 
 
 def cache_put(root, key, value):
