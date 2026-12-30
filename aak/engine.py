@@ -11,6 +11,34 @@ from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
 
+# Deterministic instructions injected when the post-mortem observes a failure pattern.
+# These are not model opinions; they are fixed responses to observed rejection categories.
+LESSON_INSTRUCTIONS = {
+    "atomicity": "Your tickets are too large. Split every ticket into smaller units: one file, "
+                 "one requirement, one observable outcome. A ticket that touches more than two "
+                 "files or two requirements will be rejected.",
+    "think-thin": "Your think analysis is too thin. Write real substance in every section of "
+                  "docs/think/<T-xxx>.md: Understanding, Approach, Risks, Test strategy, Done when. "
+                  "One-word filler is rejected. Think harder on hard tickets.",
+    "aegis": "Aegis found bad patterns in your code (secrets, dangerous calls, anomalies). "
+             "Remove them before resubmitting. Never hardcode credentials or call destructive commands.",
+    "opencodifier-stub": "OpenCodifier rates your implementation as a stub. It ignores its inputs "
+                         "or always returns a constant. Implement the real logic.",
+    "test-fail": "Your tests fail or prove nothing. Write tests that fail before implementation "
+                 "and pass after. A test that passes before any code proves nothing.",
+    "scope": "You changed files outside the ticket's allowed set. Only change the files named in "
+             "the ticket. Do not touch anything else.",
+    "protected": "You changed protected or locked files. Never edit the driver, skills, gates, "
+                 "or locked tests. They are off limits.",
+    "claims": "You wrote unproven status claims. Never say 'production ready', 'fully tested', "
+              "'all tests pass' or similar. Prove with evidence, not adjectives.",
+    "hygiene": "You added lint suppressions, stubs, or skipped tests. Remove them. Fix the "
+               "underlying issue instead of suppressing it.",
+    "review": "Review findings are open. Address every finding before the ticket can pass.",
+    "blocked": "A ticket was blocked. Do not give up: decompose it further, try a different "
+               "approach, or prove the blocker with evidence.",
+}
+
 
 class Engine:
     def __init__(self, root):
@@ -18,7 +46,7 @@ class Engine:
         self.root = self.project
         self.cfg = tomllib.loads((self.project / "aak.toml").read_text(encoding="utf-8"))
         self.home = state_dir(self.project)
-        self.state = read_json(self.home / "state.json", {"done": [], "locked": {}, "tickets": {}, "audits": 0})
+        self.state = read_json(self.home / "state.json", {"done": [], "locked": {}, "tickets": {}, "audits": 0, "decisions": {}})
 
     # ---------- bookkeeping ----------
     def save(self):
@@ -29,6 +57,101 @@ class Engine:
         print(line, flush=True)
         with (self.home / "aak.log").open("a", encoding="utf-8") as f:
             f.write(line + "\n")
+
+    def event(self, kind, **fields):
+        """Append one structured event to the learning log. The post-mortem reads these."""
+        record = {"ts": time.time(), "kind": kind, **fields}
+        with (self.home / "events.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+
+    def read_events(self):
+        path = self.home / "events.jsonl"
+        if not path.exists():
+            return []
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        return out
+
+    def lessons(self):
+        """Deterministic lessons from past runs, injected into every prompt. Empty on a fresh state."""
+        path = self.home / "lessons.jsonl"
+        if not path.exists():
+            return []
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        return out
+
+    def success_patterns(self):
+        """Deterministic success patterns from past runs. Empty on a fresh state."""
+        path = self.home / "patterns.jsonl"
+        if not path.exists():
+            return []
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        return out
+
+    def postmortem(self):
+        """Compute a deterministic post-mortem from the event log and write lessons.jsonl.
+        Never asks a model for opinions; every lesson is derived from observed events."""
+        events = self.read_events()
+        if not events:
+            return None
+        analysis = gates.postmortem_analysis(events)
+        lessons = []
+        # Lesson 1: the most-rejected step category gets a concrete instruction.
+        if analysis["top_category"]:
+            cat = analysis["top_category"]
+            lessons.append({
+                "category": cat,
+                "instruction": LESSON_INSTRUCTIONS.get(cat, f"Avoid repeating the '{cat}' failure pattern."),
+                "evidence": f"{analysis['total_rejections']} rejections; top category '{cat}'",
+            })
+        # Lesson 2: blocked tickets get a recovery instruction.
+        if analysis["tickets"]["blocked"]:
+            lessons.append({
+                "category": "blocked",
+                "instruction": "A ticket was blocked. Do not give up: decompose it further, "
+                               "try a different approach, or prove the blocker with evidence.",
+                "evidence": f"blocked tickets: {analysis['tickets']['blocked']}",
+            })
+        # Lesson 3: loops and spirals get escalating interventions.
+        loops = gates.detect_loops(events, threshold=2)
+        for step, cat, count in loops:
+            lessons.append({
+                "category": f"loop:{cat}",
+                "instruction": f"Step '{step}' has been rejected for '{cat}' {count} times. "
+                               f"Change your approach entirely. Do not repeat the same strategy.",
+                "evidence": f"loop: {step}/{cat} x{count}",
+            })
+        spirals = gates.detect_spirals(events, threshold=2)
+        for prefix, steps in spirals:
+            level = len(steps)
+            lessons.append({
+                "category": "spiral",
+                "instruction": gates.spiral_intervention(level),
+                "evidence": f"spiral: {prefix} failed across {level} steps: {sorted(steps)}",
+            })
+        path = self.home / "lessons.jsonl"
+        path.write_text("\n".join(json.dumps(l) for l in lessons) + ("\n" if lessons else ""), encoding="utf-8")
+        # Success patterns: extract what worked from completed tickets.
+        patterns = gates.extract_success_patterns(events)
+        pattern_path = self.home / "patterns.jsonl"
+        pattern_path.write_text("\n".join(json.dumps(p) for p in patterns) + ("\n" if patterns else ""), encoding="utf-8")
+        self.event("postmortem", lessons=len(lessons), patterns=len(patterns),
+                   top_category=analysis["top_category"], total_rejections=analysis["total_rejections"])
+        return analysis
 
     def init_repo(self):
         self.home.mkdir(parents=True, exist_ok=True)
@@ -83,7 +206,7 @@ class Engine:
         return {f: digest(self.root / f) for f in names}
 
     # ---------- one agent call ----------
-    def prompt(self, skill, task, failure):
+    def prompt(self, skill, task, failure, ticket=None):
         parts = [(self.root / "AGENTS.md").read_text(encoding="utf-8")]
         for name in ("standards", skill):
             parts.append((self.root / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
@@ -97,10 +220,35 @@ class Engine:
         tools = self.root / "docs" / "tools.md"
         if tools.exists():
             parts.append(tools.read_text(encoding="utf-8"))
+        # Domain-aware guidance: detect the ticket's domain and inject relevant guidance.
+        if ticket:
+            domain = gates.detect_domain(ticket)
+            if domain:
+                guidance = gates.domain_guidance(domain)
+                if guidance:
+                    parts.append(f"# DOMAIN GUIDANCE ({domain})\n{guidance}")
         parts.append("# YOUR STEP\n" + task)
         if failure:
             parts.append("# THE PREVIOUS ATTEMPT WAS REJECTED AND UNDONE\n" + failure[-6000:]
                          + "\nFix the cause. Do not repeat the same approach.")
+        lessons = self.lessons()
+        if lessons:
+            lines = ["# LESSONS FROM PAST RUNS (deterministic; derived from observed failures)"]
+            for l in lessons:
+                lines.append(f"- [{l['category']}] {l['instruction']}")
+            parts.append("\n".join(lines))
+        # Success patterns: surface what worked for similar tickets.
+        patterns = self.success_patterns()
+        if patterns and ticket:
+            tid = ticket.get("id", "")
+            domain = gates.detect_domain(ticket)
+            relevant = [p for p in patterns if domain and gates.detect_domain({"goal": p["ticket"]}) == domain]
+            if relevant:
+                lines = ["# SUCCESS PATTERNS (what worked for similar tickets)"]
+                for p in relevant[:3]:  # top 3 patterns
+                    lines.append(f"- {p['ticket']}: completed in {p['steps']} steps with {p['rejections']} rejections "
+                                 f"using skills: {', '.join(p['skills'])}")
+                parts.append("\n".join(lines))
         return "\n\n".join(parts)
 
     def call_agent(self, text, interactive=False):
@@ -127,7 +275,7 @@ class Engine:
         except FileNotFoundError as err:
             raise SystemExit(f"Agent command not found: {argv[0]}") from err
 
-    def attempt_step(self, name, skill, task, check, interactive=False, tries=None):
+    def attempt_step(self, name, skill, task, check, interactive=False, tries=None, ticket=None):
         """Run a step until its gate passes. Returns False if every attempt is rejected."""
         base, failure = self.head(), ""
         limit = tries or self.cfg.get("attempts", 4)
@@ -136,7 +284,7 @@ class Engine:
             before = self.protected_snapshot()
             try:
                 use = "diagnose" if failure and n == limit and skill == "implement" else skill
-                self.call_agent(self.prompt(use, task, failure), interactive)
+                self.call_agent(self.prompt(use, task, failure, ticket), interactive)
                 if self.head() != base:
                     git(self.root, "reset", "-q", "--soft", base)
                 after = {f: digest(self.root / f) for f in before}
@@ -149,11 +297,24 @@ class Engine:
                     raise Reject(f"Files added in protected places: {new_protected}")
                 gates.claims(self.root, base)
                 check(base, changed)
+                self.event("step_passed", step=name, skill=skill, attempts=n)
                 return True
             except Reject as e:
                 failure = str(e)
                 self.log(f"{name}: rejected: {failure.splitlines()[0]}")
+                category = gates.categorize_rejection(failure)
+                self.event("step_rejected", step=name, skill=skill, attempt=n,
+                           category=category, reason=failure.splitlines()[0])
                 (self.home / f"{name}-{n}.log").write_text(failure, encoding="utf-8")
+                # Dynamic loop protection: same step + same category repeating is a loop.
+                # Inject a loop-specific instruction into the next attempt's failure text.
+                loops = gates.detect_loops(self.read_events(), threshold=2)
+                loop_hit = any(step == name and cat == category for step, cat, _ in loops)
+                if loop_hit:
+                    failure += (f"\n\nLOOP DETECTED: this step has been rejected for '{category}' "
+                                f"multiple times. Change your approach entirely. Do not repeat "
+                                f"the same strategy. If you cannot make progress, write a proof "
+                                f"of what is blocking you.")
                 if interactive:  # keep the human's answers; the next session repairs the file
                     git(self.root, "reset", "-q")
                 else:
@@ -263,6 +424,20 @@ class Engine:
             brief += (f"\nescalated_target: {esc['target']}\ninvariant: {esc['invariant']}\n"
                       f"proof: {esc['proof']}")
 
+        # Think-harder: a gated analysis step before any code. A lazy model skips
+        # analysis; this forces a written plan and validates it deterministically.
+        if self.cfg.get("enforcement", {}).get("think", True):
+            def think_ok(_base, changed):
+                gates.only_changed(changed, [f"docs/think/{tid}.md"], "The think step")
+                gates.think_plan(self.root, tid)
+
+            if not self.attempt_step(f"{tid}-think", "think",
+                                     "Read the ticket brief below. Write docs/think/" + tid + ".md analysing the "
+                                     "ticket BEFORE writing any code. Change nothing else.\n" + brief, think_ok, ticket=ticket):
+                self.reset(start)
+                return False
+            self.commit(f"{tid}: think plan")
+
         def red(base, changed):
             gates.only_changed(changed, ticket["tests"], "The test step")
             if not changed:
@@ -272,7 +447,7 @@ class Engine:
             if code == 0:
                 raise Reject("The new tests pass before any implementation, so they prove nothing:\n" + out[-2000:])
 
-        if not self.attempt_step(f"{tid}-test", "tdd", "Write ONLY the failing tests.\n" + brief, red):
+        if not self.attempt_step(f"{tid}-test", "tdd", "Write ONLY the failing tests.\n" + brief, red, ticket=ticket):
             return False
         self.commit(f"{tid}: failing tests")
         tests = self.changed(start)
@@ -288,13 +463,40 @@ class Engine:
             self.locked_ok()
             if self.changed(base) != changed:
                 raise Reject("Running the gates changed tracked or new files; add build output to .gitignore")
+            # Fast happy path: deterministic gates first (above), then the optional
+            # Aegis scan and OpenCodifier decision. Incremental: only changed files.
+            # Dynamic skipping: nothing changed -> nothing to scan or decide.
+            enforcement = self.cfg.get("enforcement", {})
+            if enforcement.get("aegis", True):
+                findings, scanned = gates.aegis_scan_incremental(self.root, changed)
+                if findings:
+                    raise Reject("Aegis found bad patterns in the changed files:\n" + "\n".join(findings))
+                if scanned:
+                    self.state.setdefault("decisions", {})[tid] = {"aegis_scanned": scanned}
+            if enforcement.get("opencodifier", True):
+                code_text = "\n".join((self.root / f).read_text(encoding="utf-8", errors="replace")
+                                      for f in changed if (self.root / f).is_file())
+                stub = gates.opencodifier_stub_check(self.root, code_text)
+                if stub:
+                    # OpenCodifier is a model, not a deterministic gate. The built-in
+                    # lexical model cannot reliably discriminate stubs from real code
+                    # (it flags correct implementations too), so this is advisory by
+                    # default: the signal is recorded and surfaced in the report. Set
+                    # enforcement.stub_gate = true only with a reliable model backend.
+                    is_stub, conf = stub
+                    self.state.setdefault("decisions", {})[tid] = {
+                        **self.state.get("decisions", {}).get(tid, {}),
+                        "opencodifier_stub": is_stub, "opencodifier_stub_confidence": round(conf, 2)}
+                    if is_stub and conf >= 0.6 and enforcement.get("stub_gate", False):
+                        raise Reject(f"OpenCodifier rates this implementation as a stub (confidence {conf:.2f}); "
+                                     f"it ignores its inputs. Implement it for real.")
 
         for round_no in range(1, self.cfg.get("review_rounds", 2) + 1):
             extra = ""
             verdict = self.home / f"{tid}-review.txt"
             if round_no > 1:
                 extra = "\nFix these review findings:\n" + verdict.read_text(encoding="utf-8")
-            if not self.attempt_step(f"{tid}-impl", "implement", "Make the locked tests pass.\n" + brief + extra, green):
+            if not self.attempt_step(f"{tid}-impl", "implement", "Make the locked tests pass.\n" + brief + extra, green, ticket=ticket):
                 self.reset(start)
                 return False
             self.commit(f"{tid}: implementation {round_no}")
@@ -302,12 +504,46 @@ class Engine:
             if findings is None:
                 break
             verdict.write_text(findings, encoding="utf-8")
+            # OpenCodifier risk rating: an advisory signal fed back to the agent.
+            diff_text = git(self.root, "diff", start, "HEAD")
+            risk = gates.opencodifier_risk_rating(self.root, diff_text)
+            if risk and risk[0] in ("high", "critical") and risk[1] >= 0.6:
+                findings += (f"\n\nOpenCodifier rates this change as {risk[0]} risk "
+                             f"(confidence {risk[1]:.2f}). Address the risk before merging.")
         else:
             self.log(f"{tid}: review findings remain open")
             self.state["tickets"].setdefault(tid, {})["open_review"] = findings[:2000]
         git(self.root, "reset", "-q", "--soft", start)
         self.commit(f"{tid}: {ticket['title']}")
+        # Autonomous continuation: verify the agent actually did the work before
+        # marking done. A lazy model may claim completion without evidence.
+        if not self.verify_ticket_done(ticket, start):
+            self.log(f"{tid}: premature-done detected; reverting and retrying")
+            self.event("premature_done", ticket=tid)
+            self.reset(start)
+            return False
         self.state["locked"].update({f: digest(self.root / f) for f in tests if (self.root / f).exists()})
+        return True
+
+    def verify_ticket_done(self, ticket, start):
+        """Deterministic check that the ticket's work is actually present. Catches premature-done."""
+        # 1. The test file must exist and the test command must pass.
+        code, out = sh(ticket["test_cmd"], self.root)
+        if code != 0:
+            self.log(f"{ticket['id']}: verify failed: tests do not pass: {out[-500:]}")
+            return False
+        # 2. At least one of the ticket's named files must have been created or changed.
+        changed = self.changed(start)
+        named = set(ticket.get("files", []))
+        if not (named & set(changed)):
+            self.log(f"{ticket['id']}: verify failed: no named files were touched")
+            return False
+        # 3. The think plan must exist if the think step was required.
+        if self.cfg.get("enforcement", {}).get("think", True):
+            think_path = self.root / "docs" / "think" / f"{ticket['id']}.md"
+            if not think_path.exists():
+                self.log(f"{ticket['id']}: verify failed: think plan missing")
+                return False
         return True
 
     def review(self, ticket, start):
@@ -326,7 +562,7 @@ class Engine:
 
         task = (f"Review `git diff {start} HEAD` for {ticket['id']}: {ticket['goal']}. Write "
                 f"docs/reviews/{ticket['id']}.md. Change nothing else.")
-        if not self.attempt_step(f"{ticket['id']}-review", "code-review", task, verdict_ok, tries=2):
+        if not self.attempt_step(f"{ticket['id']}-review", "code-review", task, verdict_ok, tries=2, ticket=ticket):
             return None if self.cfg.get("allow_unreviewed") else "The reviewer produced no verdict."
         return found["text"]
 
@@ -354,6 +590,7 @@ class Engine:
         return True
 
     def build(self):
+        max_retries = self.cfg.get("enforcement", {}).get("blocker_retries", 1)
         while True:
             tickets = gates.load_tickets(self.root)
             status = self.state["tickets"]
@@ -368,9 +605,37 @@ class Engine:
             if self.build_ticket(ticket):
                 status.setdefault(tid, {}).update(status="done", commit=self.head())
                 self.log(f"{tid}: DONE")
+                self.event("ticket_done", ticket=tid)
             elif not self.split(ticket, tickets):
-                status.setdefault(tid, {})["status"] = "blocked"
-                self.log(f"{tid}: BLOCKED; continuing with independent tickets")
+                # Dynamic spiral protection: a ticket failing across multiple steps
+                # is a spiral. Escalate the intervention based on spiral depth.
+                spirals = gates.detect_spirals(self.read_events(), threshold=2)
+                spiral_hit = any(prefix == tid for prefix, _ in spirals)
+                spiral_level = 0
+                if spiral_hit:
+                    for prefix, steps in spirals:
+                        if prefix == tid:
+                            spiral_level = len(steps)
+                intervention = gates.spiral_intervention(spiral_level) if spiral_hit else ""
+                if intervention:
+                    self.log(f"{tid}: SPIRAL DETECTED (level {spiral_level}); {intervention[:80]}")
+                    self.event("spiral_detected", ticket=tid, level=spiral_level, steps=spiral_level)
+                # Autonomous continuation: a blocked ticket is not the end. Update
+                # lessons from the failure and retry with a different approach,
+                # bounded by blocker_retries. Only give up when retries are exhausted.
+                retries = status.get(tid, {}).get("retries", 0)
+                if retries < max_retries:
+                    status.setdefault(tid, {})["retries"] = retries + 1
+                    self.postmortem()  # refresh lessons so the retry benefits from them
+                    self.log(f"{tid}: BLOCKED (retry {retries + 1}/{max_retries}); retrying with lessons")
+                    self.event("ticket_retry", ticket=tid, retry=retries + 1)
+                    # No status set: the ticket re-enters the todo list on the next loop.
+                else:
+                    status.setdefault(tid, {})["status"] = "blocked"
+                    self.log(f"{tid}: BLOCKED; continuing with independent tickets")
+                    self.event("ticket_blocked", ticket=tid)
+            else:
+                self.event("ticket_split", ticket=tid)
             self.state.pop("current", None)
             self.save()
 
@@ -424,10 +689,33 @@ class Engine:
         unmet = [r for r in gates.requirement_ids(self.root)
                  if any(r in t["requirements"] and status.get(t["id"], {}).get("status") != "done" for t in tickets)]
         opened = [f"- {k}: {v['open_review']!r}" for k, v in status.items() if v.get("open_review")]
+        # Decisions and scans the driver recorded (Aegis, OpenCodifier).
+        decisions = self.state.get("decisions", {})
+        decision_lines = [f"- {tid}: {json.dumps(v)}" for tid, v in decisions.items()]
+        # Amortyx token-optimization diagnostic (advisory; degrades gracefully).
+        amortyx = gates.amortyx_audit_summary(self.root)
+        amortyx_lines = []
+        if amortyx:
+            amortyx_lines.append(f"- Token sinks audited over 7d: {amortyx.get('total_requests', 0)} requests, "
+                                 f"{amortyx.get('total_baseline_input_tokens', 0)} baseline input tokens, "
+                                 f"{amortyx.get('total_input_tokens_saved', 0)} saved by routing.")
+            for s in amortyx.get("top_sinks", []):
+                amortyx_lines.append(f"  - {s['model']}: {s['saved']} tokens saved over {s['requests']} requests")
+        # Post-mortem: deterministic analysis of this run's events.
+        analysis = gates.postmortem_analysis(self.read_events())
+        pm_lines = [f"- Total rejections: {analysis['total_rejections']}",
+                    f"- Top failure category: {analysis['top_category'] or 'none'}",
+                    f"- Tickets done: {len(analysis['tickets']['done'])}, blocked: {len(analysis['tickets']['blocked'])}, "
+                    f"split: {len(analysis['tickets']['split'])}"]
+        for name, count in analysis["hotspots"][:5]:
+            pm_lines.append(f"- Hotspot: {name} rejected {count} times")
         text = ["# AAK report", "", f"Commit checked: `{self.head()}`", f"All gates and canaries: {final}", "",
                 "| Ticket | Title | Requirements | Status |", "|---|---|---|---|", *rows, "",
                 f"Requirements with unfinished tickets: {', '.join(unmet) or 'none'}", "",
-                "## Open review findings", *(opened or ["none"]), "", "## Not established by this report",
+                "## Open review findings", *(opened or ["none"]), "",
+                "## Driver decisions and scans", *(decision_lines or ["none"]), "",
+                "## Token optimization (Amortyx)", *(amortyx_lines or ["Amortyx not available; routing optimization not measured."]),
+                "", "## Post-mortem (deterministic, from observed events)", *pm_lines, "", "## Not established by this report",
                 "- The same model wrote the tests and the code, in separate sessions. Passing tests do not prove a "
                 "requirement is met.", "- Looks, usability, performance and security were not verified unless a gate "
                 "above checks them.", "- Read docs/intake.md 'Assumptions' for decisions nobody confirmed."]

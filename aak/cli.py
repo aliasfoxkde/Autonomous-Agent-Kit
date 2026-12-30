@@ -222,6 +222,7 @@ def main(argv=None):
     engine.plan()
     engine.build()
     engine.audit()
+    engine.postmortem()  # compute lessons from this run's events; feeds the next run
     return 0 if engine.report() else 1
 
 

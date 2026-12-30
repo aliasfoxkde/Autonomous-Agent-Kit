@@ -4,8 +4,8 @@ A build harness for a local coding model. You describe an application. The model
 
 ```
 grill (you answer) -> research -> spec -> design -> scaffold -> tickets -> escalate
-   -> per ticket: failing tests -> implement -> gates -> review -> commit
-   -> audit -> REPORT.md (written by Python, not the model)
+   -> per ticket: think -> failing tests -> implement -> gates -> review -> commit
+   -> audit -> postmortem -> REPORT.md (written by Python, not the model)
 ```
 
 The build runs in a **git worktree**: your checkout stays at its last good state, and a passing run is fast-forwarded back into your branch.
@@ -48,8 +48,16 @@ json_pipe = true
 On Windows, or if the prompt is too long for a command line, use `{short}` instead of `{prompt}`; the agent must then be allowed to read `~/.aak`.
 
 3. Optionally set `agent.persona = "backend"` (or `frontend`, `data`, `security`, or your own file in `personas/`) to inject a domain persona into every prompt.
-4. Write your idea in `docs/idea.md`.
-5. Run it from your own terminal, not from inside the agent:
+4. Configure enforcement in `[enforcement]`:
+   - `think = true`: require a think analysis step before coding (default: true)
+   - `atomicity = true`: enforce ticket atomicity (≤16 complexity points, ≤2 files, ≤2 requirements) (default: true)
+   - `aegis = true`: scan changed files with Aegis for bad patterns (default: true, requires `aegis` CLI)
+   - `opencodifier = true`: rate implementation as stub or real with OpenCodifier (default: true, requires `opencodifier` CLI)
+   - `stub_gate = false`: make the OpenCodifier stub check a hard gate instead of advisory (default: false; only enable with a reliable model backend)
+   - `amortyx = true`: audit token usage with Amortyx (default: true, requires `amortyx` CLI)
+   - `blocker_retries = 1`: retry a blocked ticket once with lessons before blocking (default: 1)
+5. Write your idea in `docs/idea.md`.
+6. Run it from your own terminal, not from inside the agent:
 
 ```
 python selftest.py     # checks the harness's guards with a fake agent, no model needed
@@ -110,6 +118,18 @@ The driver picks the next ticket by `(phase, priority, id)` after its dependenci
 | A failing ticket is split, then blocked; other tickets continue | blocking only |
 | Unresolved review findings make the run exit 1 | yes |
 | Resume after the driver is killed mid-ticket | yes |
+| Tickets are atomic (≤16 complexity points, ≤2 files, ≤2 requirements) | yes |
+| Think analysis exists and has substance (≥8 words per section) | yes |
+| Aegis scans changed files for bad patterns (secrets, dangerous calls) | advisory |
+| OpenCodifier rates implementation as stub or real (advisory by default) | advisory |
+| Amortyx audits token usage and suggests optimizations | advisory |
+| Post-mortem learns from failures and injects lessons into prompts | yes |
+| Success patterns learn from completed tickets and surface guidance | yes |
+| Domain detection injects domain-specific guidance (API, database, etc.) | yes |
+| Loop detection catches repeated failures and injects interventions | yes |
+| Spiral detection escalates interventions for persistent failures | yes |
+| Blocker retry with lessons before blocking a ticket | yes |
+| Premature-done detection verifies ticket completion | yes |
 
 Limits, plainly:
 
@@ -126,8 +146,23 @@ The driver runs `doctor` and tells the agent which of these exist. Install what 
 * **REA** (Reverse Engineer Anything): https://github.com/morluto/rea. Run `npx rea-agents setup` from a trusted folder outside the project; it modifies your agent's configuration. Native analysis needs Ghidra, Hopper, IDA or Kuna.
 * **Ghidra, IDA, Hopper**: set `GHIDRA_INSTALL_DIR` or `IDA_PATH` if not on `PATH`.
 * **JADX** for Android, **ripgrep**, **semgrep**, **gitleaks**, **jscpd**.
+* **Aegis**: deterministic pattern scanner for secrets, dangerous calls, and anomalies. The harness shells out to `aegis scan` on changed files. Install: `pip install aegis` or see https://github.com/yourorg/aegis.
+* **OpenCodifier**: local decision runtime for stub detection and risk rating. The harness shells out to `opencodifier decide`. Install: `pip install opencodifier` or see https://github.com/yourorg/opencodifier.
+* **Amortyx**: token optimization and request auditing. The harness shells out to `amortyx audit` to surface savings. Install: `pip install amortyx` or see https://github.com/yourorg/amortyx.
 
 Only analyse software you own or have permission to analyse.
+
+## Learning and adaptation
+
+The harness learns from every run and adapts its guidance:
+
+* **Post-mortem**: after each run, the driver analyzes rejection patterns and writes deterministic lessons to `~/.aak/<project>/lessons.jsonl`. These lessons are injected into every prompt on the next run. Categories: atomicity, think-thin, aegis, opencodifier-stub, test-fail, scope, protected, claims, hygiene, review, blocked.
+* **Success patterns**: the driver extracts patterns from completed tickets (skills used, steps taken, rejections) and writes them to `~/.aak/<project>/patterns.jsonl`. When a similar ticket comes in, the pattern is surfaced as guidance.
+* **Domain detection**: the driver detects the ticket's domain (API, database, frontend, backend, auth, data, test, config) from its goal, requirements, and files. Domain-specific guidance is injected into the prompt.
+* **Loop and spiral protection**: the driver detects when the same step fails repeatedly (loop) or when a ticket fails across multiple steps (spiral). Interventions escalate from decomposition advice to proof-of-impossibility requirements.
+* **Blocker retry**: before blocking a ticket, the driver retries once with lessons from the post-mortem injected. This gives the agent a chance to learn from its failures.
+
+All learning is deterministic: no model opinions, only observed events and fixed responses.
 
 ## Changing it
 

@@ -50,6 +50,18 @@ elif step.startswith("Read docs/tickets.json"):
         "target":"make it 100x faster" if not bad else "make it better",
         "invariant":"every locked test and gate still passes" if not bad else "",
         "proof":"the benchmark command reports 10x the baseline" if not bad else ""}]))
+elif step.startswith("Read the ticket brief below"):
+    # Think step: write a real analysis. The "thinkthin" mode writes thin filler
+    # on the first attempt so the gate rejects it, then writes real analysis.
+    if mode == "thinkthin" and not rejected:
+        w("docs/think/T-001.md", "## Understanding\nx\n## Approach\nx\n## Risks\nx\n## Test strategy\nx\n## Done when\nx\n")
+    else:
+        w("docs/think/T-001.md",
+          "## Understanding\nThis ticket asks me to implement an add function that returns the sum of two numbers.\n"
+          "## Approach\nI will write a simple function that adds a and b and returns the result.\n"
+          "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
+          "## Test strategy\nI will test add(2,3) equals 5 and add(0,0) equals 0 to cover boundary cases.\n"
+          "## Done when\nThe test command passes and add(2,3) returns 5.\n")
 elif step.startswith("Write ONLY"):
     good = "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n"
     weak = "import unittest\nclass T(unittest.TestCase):\n    def test_nothing(self): pass\n"
@@ -111,6 +123,7 @@ EXPECT = {  # mode: (exit code, text that must appear in the log)
     "objects": (1, "review findings remain open"),
     "crash": (0, "T-001: DONE"),
     "escalate-bad": (0, "not delusional enough"),
+    "thinkthin": (0, "T-001: DONE"),
 }
 
 

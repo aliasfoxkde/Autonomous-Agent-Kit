@@ -138,6 +138,26 @@ def canaries(root, config):
             raise Reject(f"Gate '{g['name']}' passed with a planted defect in {g['canary_path']}; it checks nothing")
 
 
+# Atomicity budget. A ticket that scores above this is not one small unit; the
+# lazy-model reward is to ship one giant ticket, so the cap forces decomposition.
+# Each dimension is weighted; the sum must stay at or below ATOMICITY_MAX.
+ATOMICITY_MAX = 16
+# Structural signals dominate; goal length is a minor signal (a long goal is
+# usually a sign the ticket is not atomic, but it should not reject on its own).
+ATOMICITY_WEIGHTS = {"files": 2, "requirements": 2, "goal_words": 0.2, "complexity": 1.5}
+COMPLEXITY_POINTS = {"S": 1, "M": 2, "L": 3}
+
+
+def atomicity_score(t):
+    """Deterministic size budget for one ticket. Higher means less atomic."""
+    files = len(t.get("files", []))
+    reqs = len(t.get("requirements", []))
+    goal_words = len(str(t.get("goal", "")).split())
+    complexity = COMPLEXITY_POINTS.get(t.get("complexity", "S"), 1)
+    return (files * ATOMICITY_WEIGHTS["files"] + reqs * ATOMICITY_WEIGHTS["requirements"]
+            + goal_words * ATOMICITY_WEIGHTS["goal_words"] + complexity * ATOMICITY_WEIGHTS["complexity"])
+
+
 def load_tickets(root):
     try:
         tickets = json.loads(text_of(root, "docs/tickets.json"))
@@ -168,6 +188,14 @@ def load_tickets(root):
                 raise Reject(f"{tid}: {pattern} is both source and test")
         if not set(t["depends"]) <= seen:
             raise Reject(f"{tid}: 'depends' may only name earlier tickets")
+        # Atomicity: a ticket must be one small, independently verifiable unit.
+        # A lazy model's reward is to ship one giant ticket; the cap forces decomposition.
+        score = atomicity_score(t)
+        if score > ATOMICITY_MAX:
+            raise Reject(f"{tid}: atomicity score {score} exceeds {ATOMICITY_MAX} "
+                         f"(files={len(t['files'])}, requirements={len(t['requirements'])}, "
+                         f"goal_words={len(str(t['goal']).split())}, complexity={t.get('complexity', '?')}); "
+                         f"split it into smaller tickets")
         seen.add(tid)
         covered |= set(t["requirements"])
     wanted = set(requirement_ids(root))
@@ -214,3 +242,385 @@ def only_changed(changed, allowed, what):
     extra = [f for f in changed if not matches(f, allowed)]
     if extra:
         raise Reject(f"{what} may only change {allowed}. Also changed: {extra[:20]}")
+
+
+# ---------- think-harder: a gated per-ticket analysis step ----------
+# A lazy model skips analysis and jumps to code. The think step forces a written
+# analysis BEFORE any code, and the gate below validates it deterministically.
+THINK_SECTIONS = ["Understanding", "Approach", "Risks", "Test strategy", "Done when"]
+
+
+def think_plan(root, tid):
+    """docs/think/<tid>.md must exist and cover every required section with real content."""
+    path = root / "docs" / "think" / f"{tid}.md"
+    if not path.is_file():
+        raise Reject(f"docs/think/{tid}.md is missing; the think step must run before any code")
+    found = sections(root, f"docs/think/{tid}.md", THINK_SECTIONS)
+    # A lazy model writes one-word filler. Require substance per section.
+    thin = [s for s in THINK_SECTIONS if len(found[s].split()) < 8]
+    if thin:
+        raise Reject(f"docs/think/{tid}.md sections are too thin (under 8 words): {', '.join(thin)}; "
+                     f"think harder before writing code")
+    return found
+
+
+# ---------- Aegis: deterministic bad-pattern scanning ----------
+# Aegis is a local CLI. When present it scans the changed files for secrets,
+# dangerous patterns and anomalies; findings are fed back to the agent as Rejects.
+# When absent the harness degrades gracefully (no hard failure).
+AEGIS_SEVERITIES = ("critical", "high")
+
+
+def aegis_available():
+    code, _ = sh("command -v aegis", cwd=".")
+    return code == 0
+
+
+def aegis_scan(root, paths, baseline=None):
+    """Scan paths with aegis; return a list of finding dicts. Empty list if aegis is absent."""
+    if not aegis_available() or not paths:
+        return []
+    target = " ".join(f"'{p}'" for p in paths)
+    cmd = f"aegis --format json scan {target}"
+    if baseline:
+        cmd += f" --baseline '{baseline}'"
+    code, out = sh(cmd, cwd=str(root))
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+    return data.get("findings", [])
+
+
+def aegis_findings(root, paths, baseline=None, severities=AEGIS_SEVERITIES):
+    """Return human-readable findings at or above the severity threshold."""
+    findings = aegis_scan(root, paths, baseline)
+    bad = [f for f in findings if f.get("severity") in severities]
+    lines = []
+    for f in bad[:20]:
+        loc = f.get("location", {})
+        lines.append(f"{f.get('pattern')} [{f.get('severity')}] at {loc.get('file')}:{loc.get('line')} - {f.get('description')}")
+    return lines
+
+
+# Source-file extensions worth scanning; docs, fixtures and lock files are not.
+SOURCE_EXT = (".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".rb", ".php", ".c", ".cpp", ".h", ".sh", ".yaml", ".yml", ".toml", ".json")
+
+
+def changed_source_files(root, changed):
+    """Filter a changed-file set to source files worth scanning. Fast happy path: skip docs/fixtures."""
+    return [f for f in changed if any(f.endswith(ext) for ext in SOURCE_EXT)]
+
+
+def aegis_scan_incremental(root, changed, baseline=None, severities=AEGIS_SEVERITIES):
+    """Scan only the changed source files. Returns (finding_lines, scanned_count).
+    Empty when aegis is absent or nothing changed — the fast happy path skips the scan."""
+    paths = changed_source_files(root, changed)
+    if not paths:
+        return [], 0
+    findings = aegis_scan(root, paths, baseline)
+    bad = [f for f in findings if f.get("severity") in severities]
+    lines = [f"{f.get('pattern')} [{f.get('severity')}] at {f.get('location', {}).get('file')}:"
+             f"{f.get('location', {}).get('line')} - {f.get('description')}" for f in bad[:20]]
+    return lines, len(paths)
+
+
+# ---------- OpenCodifier: fast deterministic decisions and ratings ----------
+# OpenCodifier is a local decision runtime. The harness uses it for two things:
+#   1. stub detection: is the implemented code a constant-returning stub?
+#   2. risk rating: how risky is this change?
+# Both are advisory signals fed back as Rejects when decisive; when the CLI is
+# absent or abstains, the harness degrades gracefully.
+def opencodifier_available():
+    code, _ = sh("command -v opencodifier", cwd=".")
+    return code == 0
+
+
+def _oc_decide(request, root):
+    """Run one opencodifier decide call; return the parsed response or None."""
+    if not opencodifier_available():
+        return None
+    import tempfile, os
+    fd, path = tempfile.mkstemp(suffix=".json", dir=str(root))
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(request, f)
+        code, out = sh(f"opencodifier decide -i '{path}' --abstain-is-success", cwd=str(root))
+        if code != 0:
+            return None
+        return json.loads(out)
+    except (json.JSONDecodeError, OSError):
+        return None
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def opencodifier_stub_check(root, code_text):
+    """Ask OpenCodifier whether the code looks like a stub. Returns (is_stub, confidence) or None."""
+    if not code_text.strip():
+        return None
+    request = {
+        "state": {"text": code_text[:4000], "facts": {}},
+        "questions": [{"type": "boolean", "id": "is_stub",
+                       "text": "Does this code always return a constant or do nothing, ignoring its inputs?"}],
+        "policy": {"min_confidence": 0.6, "verify_below": 0.5, "abstain_below": 0.4, "risk": "medium"},
+    }
+    resp = _oc_decide(request, root)
+    if not resp:
+        return None
+    ans = resp.get("answers", [{}])[0]
+    return bool(ans.get("value")), float(ans.get("confidence", 0))
+
+
+def opencodifier_risk_rating(root, change_text):
+    """Ask OpenCodifier to rate the risk of a change. Returns (level, confidence) or None."""
+    if not change_text.strip():
+        return None
+    request = {
+        "state": {"text": change_text[:4000], "facts": {}},
+        "questions": [{"type": "score", "id": "risk", "text": "How risky is this change?",
+                       "levels": [{"label": "low"}, {"label": "medium"}, {"label": "high"}, {"label": "critical"}]}],
+        "policy": {"min_confidence": 0.6, "verify_below": 0.5, "abstain_below": 0.4, "risk": "high"},
+    }
+    resp = _oc_decide(request, root)
+    if not resp:
+        return None
+    ans = resp.get("answers", [{}])[0]
+    return ans.get("level"), float(ans.get("confidence", 0))
+
+
+# ---------- Amortyx: token/request optimization diagnostics ----------
+# Amortyx is a local-first AI router. When the coding agent is wired through it
+# (amortyx wrap), token usage is optimized at the provider level. The harness
+# surfaces token-sink audit data as a diagnostic in the report. Degrades gracefully.
+def amortyx_available():
+    code, _ = sh("command -v amortyx", cwd=".")
+    return code == 0
+
+
+def amortyx_audit_summary(root, window="7d"):
+    """Run amortyx audit and return a summary dict for the report. None if unavailable."""
+    if not amortyx_available():
+        return None
+    code, out = sh(f"amortyx audit --format json --window {window}", cwd=str(root))
+    if code != 0:
+        return None
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return None
+    ranking = data.get("ranking", {})
+    sinks = ranking.get("sinks", [])
+    total_saved = sum(s.get("measured_saved_input_tokens", 0) for s in sinks)
+    return {
+        "dimension": ranking.get("dimension"),
+        "saving_rate": ranking.get("saving_rate"),
+        "total_requests": ranking.get("total_requests"),
+        "total_baseline_input_tokens": ranking.get("total_baseline_input_tokens"),
+        "total_input_tokens_saved": total_saved,
+        "top_sinks": [{"model": s.get("key"), "saved": s.get("measured_saved_input_tokens", 0),
+                       "requests": s.get("requests", 0)} for s in sinks[:5]],
+    }
+
+
+# ---------- Learning: rejection categorization and post-mortem analysis ----------
+# Deterministic string matching over the driver's own rejection messages. No model
+# opinions; the post-mortem is computed from observed events, never guessed.
+REJECTION_CATEGORIES = [
+    ("atomicity", re.compile(r"atomicity score", re.I)),
+    ("think-thin", re.compile(r"think/(?:harder|.*thin)|sections are too thin|missing sections", re.I)),
+    ("aegis", re.compile(r"Aegis found bad patterns", re.I)),
+    ("opencodifier-stub", re.compile(r"OpenCodifier rates this implementation as a stub", re.I)),
+    ("test-fail", re.compile(r"failed:|prove nothing|tests pass before", re.I)),
+    ("scope", re.compile(r"may only change", re.I)),
+    ("protected", re.compile(r"Protected or locked files changed|Locked tests changed", re.I)),
+    ("claims", re.compile(r"Unproven status claims|Forbidden text", re.I)),
+    ("hygiene", re.compile(r"hygiene|suppression|stub|skipped", re.I)),
+    ("review", re.compile(r"review findings|VERDICT", re.I)),
+]
+
+
+def categorize_rejection(reason):
+    """Map a rejection message to a deterministic category. 'other' when unmatched."""
+    for name, pattern in REJECTION_CATEGORIES:
+        if pattern.search(reason):
+            return name
+    return "other"
+
+
+def postmortem_analysis(events):
+    """Compute deterministic statistics from a list of event dicts. Never asks a model."""
+    steps = {}          # step name -> {"attempts": n, "rejections": n, "categories": {...}}
+    tickets = {"done": [], "blocked": [], "split": []}
+    decisions = []
+    for e in events:
+        kind = e.get("kind")
+        if kind == "step_rejected":
+            s = steps.setdefault(e.get("step", "?"), {"attempts": 0, "rejections": 0, "categories": {}})
+            s["rejections"] += 1
+            cat = e.get("category", "other")
+            s["categories"][cat] = s["categories"].get(cat, 0) + 1
+        elif kind == "step_passed":
+            s = steps.setdefault(e.get("step", "?"), {"attempts": 0, "rejections": 0, "categories": {}})
+            s["attempts"] = e.get("attempts", 1)
+        elif kind in ("ticket_done", "ticket_blocked", "ticket_split"):
+            key = kind.split("_", 1)[1]
+            tickets[key].append(e.get("ticket"))
+        elif kind == "decision":
+            decisions.append(e)
+    total_rejections = sum(s["rejections"] for s in steps.values())
+    hotspots = sorted(steps.items(), key=lambda kv: kv[1]["rejections"], reverse=True)
+    top_category = None
+    if hotspots:
+        cats = {}
+        for _, s in hotspots:
+            for c, n in s["categories"].items():
+                cats[c] = cats.get(c, 0) + n
+        if cats:
+            top_category = max(cats.items(), key=lambda kv: kv[1])[0]
+    return {
+        "steps": steps,
+        "tickets": tickets,
+        "decisions": decisions,
+        "total_rejections": total_rejections,
+        "hotspots": [(name, s["rejections"]) for name, s in hotspots if s["rejections"]],
+        "top_category": top_category,
+    }
+
+
+# ---------- Loop and spiral protection ----------
+# Dynamic detection: the same rejection category repeating on the same step is a
+# loop. A ticket failing across multiple steps is a spiral. Both are computed
+# from observed events, never guessed, and trigger escalating interventions.
+def detect_loops(events, threshold=2):
+    """Detect rejection loops: same step + same category rejected >= threshold times.
+    Returns a list of (step, category, count) tuples for loops found."""
+    seen = {}  # (step, category) -> count
+    for e in events:
+        if e.get("kind") == "step_rejected":
+            key = (e.get("step", "?"), e.get("category", "other"))
+            seen[key] = seen.get(key, 0) + 1
+    return [(step, cat, n) for (step, cat), n in seen.items() if n >= threshold]
+
+
+def detect_spirals(events, threshold=3):
+    """Detect failure spirals: a ticket rejected across >= threshold distinct steps.
+    Returns a list of (ticket_prefix, distinct_steps) tuples for spirals found."""
+    ticket_steps = {}  # ticket_prefix -> set of step names
+    for e in events:
+        if e.get("kind") == "step_rejected":
+            step = e.get("step", "?")
+            # Extract ticket prefix: "T-001-impl" -> "T-001", "T-001a-test" -> "T-001a"
+            parts = step.rsplit("-", 1)
+            prefix = parts[0] if len(parts) > 1 else step
+            ticket_steps.setdefault(prefix, set()).add(step)
+    return [(prefix, steps) for prefix, steps in ticket_steps.items() if len(steps) >= threshold]
+
+
+def spiral_intervention(level):
+    """Deterministic intervention text for a spiral at the given level (1, 2, 3+).
+    Escalates from decomposition to proof-of-impossibility."""
+    if level <= 1:
+        return ("You are in a failure spiral: the same ticket keeps failing across multiple steps. "
+                "Decompose it further into smaller tickets. Do not retry the same approach.")
+    if level == 2:
+        return ("You are in a deep failure spiral: this ticket has failed across many steps. "
+                "Split it into the smallest possible units. If you cannot, prove why the ticket "
+                "is impossible with concrete evidence (a failing command, a missing dependency).")
+    return ("You are in a critical failure spiral. Stop retrying. Write a proof of impossibility: "
+            "the exact command that fails, the exact error, and why no implementation can satisfy "
+            "the ticket as written. The driver will escalate or block the ticket.")
+
+
+# ---------- Success pattern learning ----------
+# The system learns from failures (lessons) AND from successes (patterns).
+# A success pattern records what worked: the skills used, the number of attempts,
+# and the domain. When a similar ticket comes in, the pattern is surfaced.
+def extract_success_patterns(events):
+    """Extract success patterns from events: tickets that completed with few rejections.
+    Returns a list of pattern dicts."""
+    tickets = {}  # ticket_id -> {"steps": set, "rejections": int, "skills": set}
+    for e in events:
+        kind = e.get("kind")
+        if kind == "step_passed":
+            step = e.get("step", "?")
+            # Extract ticket prefix: "T-001-impl" -> "T-001"
+            parts = step.rsplit("-", 1)
+            prefix = parts[0] if len(parts) > 1 else step
+            if prefix.startswith("T-"):
+                t = tickets.setdefault(prefix, {"steps": set(), "rejections": 0, "skills": set()})
+                t["steps"].add(step)
+                t["skills"].add(e.get("skill", "?"))
+        elif kind == "step_rejected":
+            step = e.get("step", "?")
+            parts = step.rsplit("-", 1)
+            prefix = parts[0] if len(parts) > 1 else step
+            if prefix.startswith("T-"):
+                t = tickets.setdefault(prefix, {"steps": set(), "rejections": 0, "skills": set()})
+                t["rejections"] += 1
+    # A success pattern is a ticket with few rejections relative to steps.
+    patterns = []
+    for tid, data in tickets.items():
+        if data["rejections"] <= 2 and len(data["steps"]) >= 3:  # completed most steps with few rejections
+            patterns.append({
+                "ticket": tid,
+                "skills": sorted(data["skills"]),
+                "rejections": data["rejections"],
+                "steps": len(data["steps"]),
+            })
+    return patterns
+
+
+def detect_domain(ticket):
+    """Detect the domain of a ticket from its goal, requirements, and files.
+    Returns a domain string or None. Deterministic keyword matching."""
+    text = " ".join([
+        ticket.get("goal", ""),
+        " ".join(ticket.get("requirements", [])),
+        " ".join(ticket.get("files", [])),
+    ]).lower()
+    # Domain keywords (extend as needed)
+    domains = {
+        "database": ["database", "sql", "db", "query", "table", "schema", "migration"],
+        "api": ["api", "endpoint", "rest", "http", "route", "handler"],
+        "frontend": ["ui", "frontend", "component", "react", "vue", "html", "css"],
+        "backend": ["backend", "server", "service", "logic", "business"],
+        "auth": ["auth", "login", "authentication", "authorization", "token", "session"],
+        "data": ["data", "parse", "transform", "etl", "pipeline", "csv", "json"],
+        "test": ["test", "spec", "coverage", "assert", "mock"],
+        "config": ["config", "settings", "environment", "env", "yaml", "toml"],
+    }
+    scores = {}
+    for domain, keywords in domains.items():
+        score = sum(1 for kw in keywords if kw in text)
+        if score > 0:
+            scores[domain] = score
+    if not scores:
+        return None
+    return max(scores, key=scores.get)
+
+
+def domain_guidance(domain):
+    """Return domain-specific guidance text. Deterministic, no model opinions."""
+    guidance = {
+        "database": "Focus on schema design, query optimization, and data integrity. "
+                    "Test with edge cases: empty tables, large datasets, concurrent access.",
+        "api": "Focus on request/response contracts, error handling, and status codes. "
+               "Test with malformed input, missing fields, and boundary values.",
+        "frontend": "Focus on user interaction, state management, and accessibility. "
+                    "Test with different viewport sizes and user flows.",
+        "backend": "Focus on business logic, data flow, and error propagation. "
+                   "Test with invalid inputs and edge cases.",
+        "auth": "Focus on security: token expiry, session management, and authorization checks. "
+                "Test with expired tokens, invalid credentials, and privilege escalation.",
+        "data": "Focus on data validation, transformation correctness, and error handling. "
+                "Test with malformed data, missing fields, and large datasets.",
+        "test": "Focus on test coverage, assertion quality, and mock accuracy. "
+                "Ensure tests fail before implementation and pass after.",
+        "config": "Focus on configuration validation, defaults, and environment isolation. "
+                  "Test with missing config, invalid values, and different environments.",
+    }
+    return guidance.get(domain, "")

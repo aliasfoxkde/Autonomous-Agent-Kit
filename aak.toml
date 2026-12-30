@@ -27,6 +27,18 @@ branch = "aak/work"
 [planning]
 escalate = true
 
+# Anti-laziness and anti-lie enforcement. The think step forces a written
+# analysis before any code; atomicity caps ticket size; Aegis scans changed
+# files for bad patterns; OpenCodifier rates stubs and risk. All degrade
+# gracefully when the CLI is absent.
+[enforcement]
+think = true          # gated per-ticket analysis step before any code
+atomicity = true      # reject tickets that score above the atomicity budget
+aegis = true          # scan changed files with aegis when the CLI is present
+opencodifier = true   # stub detection and risk rating when the CLI is present
+amortyx = true        # surface token-optimization audit in the report
+blocker_retries = 1   # retry a blocked ticket this many times with lessons before giving up
+
 # Agent presets (flags match each tool's --help; verify against your installed version):
 #
 # Qwen Code
