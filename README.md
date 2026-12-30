@@ -1,11 +1,13 @@
 # AAK: Autonomous Agent Kit
 
-A build harness for a local coding model. You describe an application. The model interviews you once. A Python program then walks it through research, spec, design, scaffold, tickets, tests, code, review and audit, one fresh session per step, and undoes any step that fails its checks. The application can be in any language; only the harness is Python.
+A build harness for a local coding model. You describe an application. The model works **autonomously** to build it. A Python program then walks it through research, spec, design, scaffold, tickets, tests, code, review and audit, one fresh session per step, and undoes any step that fails its checks. The application can be in any language; only the harness is Python.
+
+**Autonomous by default**: The system works end-to-end without human intervention. You review the completed work and provide feedback afterward. The system learns from feedback and improves itself over time.
 
 ```
-grill (you answer) -> research -> spec -> design -> scaffold -> tickets -> escalate
+grill (autonomous) -> research -> spec -> design -> scaffold -> tickets -> escalate
    -> per ticket: think -> failing tests -> implement -> gates -> review -> commit
-   -> audit -> postmortem -> REPORT.md (written by Python, not the model)
+   -> audit -> reflect -> postmortem -> REPORT.md (written by Python, not the model)
 ```
 
 The build runs in a **git worktree**: your checkout stays at its last good state, and a passing run is fast-forwarded back into your branch.
@@ -201,6 +203,35 @@ The harness learns from every run and adapts its guidance:
 * **Blocker retry**: before blocking a ticket, the driver retries once with lessons from the post-mortem injected. This gives the agent a chance to learn from its failures.
 
 All learning is deterministic: no model opinions, only observed events and fixed responses.
+
+## Feedback Loop: improving the system
+
+After the system completes a build, you can review the work and provide feedback. The system processes this feedback to improve both the project and the system itself.
+
+### Providing feedback
+
+Write feedback to `docs/feedback.jsonl`:
+
+```json
+{"timestamp": 1234567890, "ticket": "T-001", "category": "quality", "severity": "high", "description": "The error handling is too generic", "resolution": "", "lesson": "", "system_improvement": ""}
+```
+
+### Processing feedback
+
+```bash
+aak feedback          # Process feedback and improve the project
+aak reflect           # Analyze events and extract lessons
+```
+
+### System self-improvement
+
+The system analyzes feedback patterns and suggests improvements to:
+- **Skills**: Update instructions based on recurring feedback
+- **Gates**: Add new gates or tighten existing ones
+- **Engine**: Optimize workflow based on patterns
+- **Quality loop**: Add new detectors or fixes
+
+All system improvements are validated against the full test suite before being applied.
 
 ## Red Team: adversarial harness
 

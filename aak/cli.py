@@ -298,9 +298,14 @@ def main(argv=None):
     p_init.add_argument("--github", action="store_true", help="create a GitHub repo with gh and push")
     p_init.add_argument("--private", action="store_true")
     p_init.add_argument("--public", action="store_true")
-    p_run = sub.add_parser("run", help="interview, then build unattended")
-    p_run.add_argument("--assume", action="store_true", help="skip the interview, record assumptions")
+    p_run = sub.add_parser("run", help="build autonomously (interview is opt-in)")
+    p_run.add_argument("--interview", action="store_true", help="interview the human first (opt-in)")
+    p_run.add_argument("--assume", action="store_true", help="deprecated: use default autonomous mode")
     sub.add_parser("status", help="show planning and ticket progress")
+    p_feedback = sub.add_parser("feedback", help="process user feedback from docs/feedback.jsonl")
+    p_feedback.add_argument("--path", help="project directory (default: cwd)")
+    p_reflect = sub.add_parser("reflect", help="analyze run events and extract lessons")
+    p_reflect.add_argument("--path", help="project directory (default: cwd)")
     p_retry = sub.add_parser("retry", help="reopen a blocked ticket")
     p_retry.add_argument("ticket")
     p_doc = sub.add_parser("doctor", help="list tools on this machine into docs/tools.md")
@@ -348,6 +353,16 @@ def main(argv=None):
         return cmd_serve(args)
     if command == "mcp":
         return cmd_mcp(args)
+    if command == "feedback":
+        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        engine = Engine(root)
+        engine.process_feedback()
+        return 0
+    if command == "reflect":
+        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        engine = Engine(root)
+        engine.reflect()
+        return 0
 
     root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
     if command == "doctor":
@@ -374,10 +389,11 @@ def main(argv=None):
     doctor(engine.root)
     if git(engine.root, "status", "--porcelain").strip():
         engine.commit("aak: tool list")
-    engine.grill("--assume" in argv)
+    engine.grill(interview="--interview" in argv)
     engine.plan()
     engine.build()
     engine.audit()
+    engine.reflect()  # analyze events and extract lessons
     engine.postmortem()  # compute lessons from this run's events; feeds the next run
     return 0 if engine.report() else 1
 
