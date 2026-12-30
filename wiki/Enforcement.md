@@ -19,7 +19,10 @@ What the harness enforces in code, what is tested, and what it cannot do.
 | Tickets are atomic (≤16 complexity points, ≤2 files, ≤2 requirements) | yes |
 | Think analysis exists and has substance (≥8 words per section) | yes |
 | Aegis scans changed files for bad patterns (secrets, dangerous calls) | advisory |
+| Aegis scan results cached per file by content digest (unchanged files skip re-scan) | yes |
 | OpenCodifier rates implementation as stub or real (advisory by default) | advisory |
+| OpenCodifier decisions cached per request digest (identical requests skip re-decide) | yes |
+| Triage diagnoses recorded; recurring failure types become persistent lessons | yes |
 | Amortyx audits token usage and suggests optimizations | advisory |
 | Post-mortem learns from failures and injects lessons into prompts | yes |
 | Success patterns learn from completed tickets and surface guidance | yes |

@@ -23,8 +23,8 @@ The driver runs `aak doctor` and tells the agent which tools exist on the machin
 
 ## Kit integrations
 
-- **Aegis** — deterministic pattern scanner for secrets, dangerous calls, and anomalies. The harness shells out to `aegis scan` on changed files. Install: `pip install aegis`.
-- **OpenCodifier** — local decision runtime for stub detection and risk rating. The harness shells out to `opencodifier decide`. Install: `pip install opencodifier`.
+- **Aegis** — deterministic pattern scanner for secrets, dangerous calls, and anomalies. The harness shells out to `aegis scan` on changed files. Scan results are cached per file by content digest in `~/.aak/<project>/cache/`: unchanged files skip re-scanning. Install: `pip install aegis`.
+- **OpenCodifier** — local decision runtime for stub detection and risk rating. The harness shells out to `opencodifier decide`. Decisions are cached per request digest in `~/.aak/<project>/cache/`: identical requests skip re-deciding. Install: `pip install opencodifier`.
 - **Amortyx** — token optimization and request auditing. The harness shells out to `amortyx audit` to surface savings. Install: `pip install amortyx`.
 
 ## Extended tooling

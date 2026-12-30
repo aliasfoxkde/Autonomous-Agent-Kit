@@ -194,7 +194,9 @@ class Engine:
                 "evidence": f"spiral: {prefix} failed across {level} steps: {sorted(steps)}",
             })
         # Triage-driven improvement: recurring failure diagnoses become lessons.
-        lessons.extend(gates.triage_lessons(events))
+        for lesson in gates.triage_lessons(events):
+            lessons.append(lesson)
+            self.log(f"triage lesson: {lesson['category']} ({lesson['evidence']})")
         # Partial delivery: a ticket named files but only some were touched.
         partial = [e for e in events if e.get("kind") == "partial_delivery"]
         if partial:
@@ -205,6 +207,7 @@ class Engine:
                                "delivery is rejected and the ticket is retried.",
                 "evidence": f"partial deliveries: {[e.get('ticket') for e in partial]}",
             })
+            self.log(f"partial-delivery lesson: {len(partial)} ticket(s) delivered partially")
         path = self.home / "lessons.jsonl"
         path.write_text("\n".join(json.dumps(l) for l in lessons) + ("\n" if lessons else ""), encoding="utf-8")
         # Success patterns: extract what worked from completed tickets.

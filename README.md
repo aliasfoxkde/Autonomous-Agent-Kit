@@ -50,7 +50,8 @@ Full reference: [CLI Commands](https://github.com/aliasfoxkde/Autonomous-Agent-K
 
 - **Deterministic gates** — hygiene, claims, scope, protected files, canaries. No model opinions in checks. → [Gates and Checks](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Gates-and-Checks)
 - **Enforcement** — think analysis, ticket atomicity, Aegis, OpenCodifier, Amortyx. → [Enforcement](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Enforcement)
-- **Learning system** — post-mortem lessons, success patterns, domain detection, loop/spiral protection. → [Learning System](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Learning-System)
+- **Learning system** — post-mortem lessons, triage-driven improvement, success patterns, domain detection, loop/spiral protection. → [Learning System](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Learning-System)
+- **Engine-level caching** — Aegis scans and OpenCodifier decisions cached by content digest; unchanged files skip re-scanning. → [Optional Tools](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Optional-Tools)
 - **Feedback loop** — audit feedback improves the project and the system itself. → [Feedback Loop](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Feedback-Loop)
 - **Skills and personas** — 30 skills, 7 domain personas. → [Skills and Personas](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Skills-and-Personas)
 - **Red team harness** — attacks its own gates, hill-climbs defenses. → [Red Team Harness](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Red-Team-Harness)
