@@ -409,3 +409,386 @@ def test_post_build_non_github_remote(git_project):
     _git(git_project, "remote", "add", "origin", "https://gitlab.com/x/y.git")
     engine = _FakeEngine()
     assert github.post_build_github(git_project, engine) == []
+
+
+# ---------- _git timeout / OSError ----------
+def test_git_timeout_returns_124(monkeypatch, git_project):
+    def boom(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="git", timeout=1)
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    code, out = github._git(git_project, "status")
+    assert code == 124
+    assert out == ""
+
+
+def test_git_oserror_returns_124(monkeypatch, git_project):
+    def boom(*args, **kwargs):
+        raise OSError("no git")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    code, out = github._git(git_project, "status")
+    assert code == 124
+    assert out == ""
+
+
+# ---------- gh_available false ----------
+def test_gh_available_false(monkeypatch):
+    monkeypatch.setattr(github, "sh", lambda cmd, cwd: (1, ""))
+    assert github.gh_available() is False
+
+
+# ---------- ensure_repo with gh create ----------
+def test_ensure_repo_creates_with_gh(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "_gh", lambda *a, cwd=".": (0, ""))
+    monkeypatch.setattr(
+        github,
+        "_git",
+        lambda root, *a: (0, "git@github.com:owner/newrepo.git\n"),
+    )
+    slug = github.ensure_repo(git_project)
+    assert slug == "owner/newrepo"
+
+
+def test_ensure_repo_create_fails(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "_gh", lambda *a, cwd=".": (1, "quota exceeded"))
+    slug = github.ensure_repo(git_project, name="fallback")
+    assert slug is None  # Returns None when gh repo create fails.
+
+
+def test_ensure_repo_create_succeeds_no_remote_url(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "_gh", lambda *a, cwd=".": (0, ""))
+    monkeypatch.setattr(github, "_git", lambda root, *a: (1, ""))
+    slug = github.ensure_repo(git_project, name="myrepo")
+    assert slug == "myrepo"
+
+
+# ---------- branch safety ----------
+def test_safe_delete_branch_unmerged(monkeypatch, git_project):
+    _git(git_project, "checkout", "-qb", "feature-x")
+    _commit(git_project, "feature.txt", "work")
+
+    def fake_git(root, *args):
+        if "rev-list" in args:
+            return (0, "2\n")  # 2 unmerged commits.
+        return (0, "")
+
+    monkeypatch.setattr(github, "_git", fake_git)
+    ok, msg = github.safe_delete_branch(git_project, "feature-x", "main")
+    assert ok is False
+    assert "unmerged" in msg.lower() or "not merged" in msg.lower()
+
+
+def test_safe_delete_branch_protected(monkeypatch, git_project):
+    ok, msg = github.safe_delete_branch(git_project, "main", "main")
+    assert ok is False
+    assert "protected" in msg.lower()
+
+
+def test_safe_delete_remote_branch_no_slug(monkeypatch, git_project):
+    ok, _msg = github.safe_delete_remote_branch(git_project, "feature-x", "")
+    assert ok is False
+
+
+# ---------- PR functions with gh ----------
+def test_close_pr_no_pr_number(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    ok, _msg = github.close_pr(git_project, 0, "reason")
+    assert ok is False
+
+
+def test_create_pr_no_branch(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "_git", lambda root, *a: (1, ""))
+    num = github.create_pr(git_project, "title", "body")
+    assert num is None
+
+
+def test_pr_status_no_pr(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "_gh_json", lambda *a, cwd=".": None)
+    status = github.pr_status(git_project, 999)
+    assert status is None
+
+
+# ---------- merge gate edge cases ----------
+def test_merge_gate_no_branch(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "pr_status", lambda root, num: None)
+    ready, reasons = github.merge_gate(git_project, 1)
+    assert ready is False
+    assert any("could not fetch" in r.lower() for r in reasons)
+
+
+# ---------- babysit edge cases ----------
+def test_babysit_timeout(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(
+        github,
+        "pr_status",
+        lambda root, num: {
+            "state": "OPEN",
+            "isDraft": False,
+            "checks": [],
+            "reviewDecision": "",
+            "mergeable": "MERGEABLE",
+        },
+    )
+    monkeypatch.setattr(github, "merge_gate", lambda root, num: (False, ["waiting"]))
+    import time
+
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    result = github.babysit_pr(git_project, 1, interval=0, timeout=0)
+    assert result == 1  # timeout: needs attention
+
+
+# ---------- cleanup with PRs ----------
+def test_cleanup_merged_branches_with_prs(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(
+        github,
+        "_gh_json",
+        lambda *a, cwd=".": [
+            {"headRefName": "feature-a", "number": 1},
+            {"headRefName": "main", "number": 2},
+        ],
+    )
+    monkeypatch.setattr(github, "safe_delete_branch", lambda root, b, base: (True, f"deleted {b}"))
+    monkeypatch.setattr(
+        github, "safe_delete_remote_branch", lambda root, b, slug: (True, f"deleted remote {b}")
+    )
+    actions = github.cleanup_merged_branches(git_project, "owner/repo")
+    assert len(actions) == 2  # feature-a deleted locally and remotely; main is protected.
+
+
+def test_cleanup_merged_branches_empty_prs(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "_gh_json", lambda *a, cwd=".": [])
+    assert github.cleanup_merged_branches(git_project, "owner/repo") == []
+
+
+def test_cleanup_stale_prs_with_old_pr(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(
+        github,
+        "_gh_json",
+        lambda *a, cwd=".": [
+            {"number": 1, "createdAt": "2020-01-01T00:00:00Z", "updatedAt": "2020-01-01T00:00:00Z"}
+        ],
+    )
+    monkeypatch.setattr(github, "close_pr", lambda root, num, reason: (True, f"closed #{num}"))
+    actions = github.cleanup_stale_prs(git_project, days=1)
+    assert len(actions) == 1
+    assert "closed #1" in actions[0]
+
+
+def test_cleanup_stale_prs_bad_timestamp(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(
+        github,
+        "_gh_json",
+        lambda *a, cwd=".": [{"number": 1, "createdAt": "bad", "updatedAt": "bad"}],
+    )
+    assert github.cleanup_stale_prs(git_project, days=1) == []
+
+
+def test_cleanup_stale_prs_recent(monkeypatch, git_project):
+    import time
+
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    monkeypatch.setattr(
+        github,
+        "_gh_json",
+        lambda *a, cwd=".": [{"number": 1, "createdAt": now, "updatedAt": now}],
+    )
+    assert github.cleanup_stale_prs(git_project, days=30) == []
+
+
+# ---------- extraction / cherry-pick ----------
+def test_extract_commits_empty(git_project):
+    # git_project has one initial commit, so extract_commits returns it.
+    commits = github.extract_commits(git_project)
+    assert len(commits) == 1
+    assert commits[0]["subject"] == "init"
+
+
+def test_cherry_pick_no_commit(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    ok, _msg = github.cherry_pick(git_project, "")
+    assert ok is False
+
+
+def test_cherry_pick_conflict(monkeypatch, git_project):
+    monkeypatch.setattr(github, "_git", lambda root, *a: (1, "CONFLICT"))
+    ok, msg = github.cherry_pick(git_project, "abc123")
+    assert ok is False
+    assert "conflict" in msg.lower()
+
+
+# ---------- changelog ----------
+def test_changelog_section_no_headings(project):
+    (project / "CHANGELOG.md").write_text("# Changelog\n\nNo sections here.\n", encoding="utf-8")
+    section = github.changelog_section(project, "v0.1.0")
+    assert section is None
+
+
+# ---------- next_tag edge cases ----------
+def test_next_tag_bad_format(git_project):
+    _git(git_project, "tag", "not-a-version")
+    tag = github.next_tag(git_project)
+    assert tag == "v0.1.0"
+
+
+def test_next_tag_git_fails(monkeypatch, git_project):
+    monkeypatch.setattr(github, "_git", lambda root, *a: (1, ""))
+    tag = github.next_tag(git_project)
+    assert tag == "v0.1.0"
+
+
+# ---------- create_release with notes ----------
+def test_create_release_success(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    calls = []
+
+    def fake_gh(*args, cwd="."):
+        calls.append(args)
+        if "view" in args:
+            return (1, "")  # Release does not exist.
+        return (0, "https://github.com/owner/repo/releases/tag/v0.2.0")
+
+    monkeypatch.setattr(github, "_gh", fake_gh)
+    ok, msg = github.create_release(git_project, "v0.2.0")
+    assert ok is True
+    assert "created release v0.2.0" in msg
+
+
+def test_create_release_create_fails(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+
+    def fake_gh(*args, cwd="."):
+        if "view" in args:
+            return (1, "")
+        return (1, "API rate limit exceeded")
+
+    monkeypatch.setattr(github, "_gh", fake_gh)
+    ok, msg = github.create_release(git_project, "v0.2.0")
+    assert ok is False
+    assert "rate limit" in msg.lower()
+
+
+def test_create_release_with_explicit_notes(monkeypatch, git_project):
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+
+    def fake_gh(*args, cwd="."):
+        if "view" in args:
+            return (1, "")
+        return (0, "created")
+
+    monkeypatch.setattr(github, "_gh", fake_gh)
+    ok, _msg = github.create_release(git_project, "v0.2.0", notes="Custom notes")
+    assert ok is True
+
+
+# ---------- post_build_github full path ----------
+def test_post_build_full_path(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://github.com/owner/repo.git")
+    _git(git_project, "checkout", "-qb", "feature-build")
+    _commit(git_project, "feature.txt", "work")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
+
+    def fake_git(root, *args):
+        if "remote" in args and "get-url" in args:
+            return (0, "https://github.com/owner/repo.git\n")
+        if "rev-parse" in args and "--abbrev-ref" in args:
+            return (0, "feature-build\n")
+        if "push" in args:
+            return (0, "")
+        return (0, "")
+
+    monkeypatch.setattr(github, "_git", fake_git)
+    monkeypatch.setattr(github, "_gh_json", lambda *a, cwd=".": [])
+    monkeypatch.setattr(github, "create_pr", lambda root, title, body, draft=False: 42)
+    monkeypatch.setattr(github, "cleanup_merged_branches", lambda root, slug: ["cleaned"])
+    actions = github.post_build_github(git_project, engine)
+    assert "pushed current branch" in actions
+    assert "created PR #42" in actions
+    assert "cleaned" in actions
+
+
+def test_post_build_gh_not_available(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://github.com/owner/repo.git")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: False)
+    actions = github.post_build_github(git_project, engine)
+    assert actions == []
+    assert any("gh not available" in log for log in engine.logs)
+
+
+def test_post_build_gh_not_authenticated(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://github.com/owner/repo.git")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "gh_auth_ok", lambda: False)
+    actions = github.post_build_github(git_project, engine)
+    assert actions == []
+    assert any("not authenticated" in log for log in engine.logs)
+
+
+def test_post_build_no_slug(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://gitlab.com/owner/repo.git")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
+    actions = github.post_build_github(git_project, engine)
+    assert actions == []
+
+
+def test_post_build_push_fails(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://github.com/owner/repo.git")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
+
+    def fake_git(root, *args):
+        if "remote" in args and "get-url" in args:
+            return (0, "https://github.com/owner/repo.git\n")
+        if "push" in args:
+            return (1, "push rejected")
+        return (0, "")
+
+    monkeypatch.setattr(github, "_git", fake_git)
+    monkeypatch.setattr(github, "cleanup_merged_branches", lambda root, slug: [])
+    github.post_build_github(git_project, engine)
+    assert any("push failed" in log for log in engine.logs)
+
+
+def test_post_build_on_main_no_pr(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://github.com/owner/repo.git")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
+    monkeypatch.setattr(github, "_git", lambda root, *a: (0, "main"))
+    monkeypatch.setattr(github, "cleanup_merged_branches", lambda root, slug: [])
+    actions = github.post_build_github(git_project, engine)
+    # On main, no PR is created.
+    assert not any("created PR" in a for a in actions)
+
+
+def test_post_build_pr_already_open(monkeypatch, git_project):
+    _git(git_project, "remote", "add", "origin", "https://github.com/owner/repo.git")
+    _git(git_project, "checkout", "-qb", "feature-x")
+    engine = _FakeEngine()
+    monkeypatch.setattr(github, "gh_available", lambda: True)
+    monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
+    monkeypatch.setattr(github, "_git", lambda root, *a: (0, "feature-x"))
+    monkeypatch.setattr(github, "_gh_json", lambda *a, cwd=".": [{"number": 7}])
+    monkeypatch.setattr(github, "cleanup_merged_branches", lambda root, slug: [])
+    actions = github.post_build_github(git_project, engine)
+    # PR already open, so no new PR created.
+    assert not any("created PR" in a for a in actions)
