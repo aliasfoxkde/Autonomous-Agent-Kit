@@ -235,7 +235,7 @@ def cmd_gates(args):
 def cmd_climb(args):
     from . import climb
 
-    root = pathlib.Path(args.path if args.path else ".").resolve()
+    root = pathlib.Path(args.path or ".").resolve()
     result = climb.climb(
         root,
         max_iterations=args.max_iters,
