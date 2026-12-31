@@ -39,6 +39,8 @@ elif step.startswith("Write docs/spec.md"):
     extra = "This is production " + "ready.\n" if mode == "claim" and not rejected else ""
     if mode == "atomicity-bad" and not rejected:
         w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n- R-002: subtract\n  Accept: sub(5,3) is 2\n- R-003: multiply\n  Accept: mul(2,3) is 6\n" + extra)
+    elif mode == "parallel":
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n- R-002: multiply\n  Accept: mul(2,3) is 6\n" + extra)
     else:
         w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n" + extra)
 elif step.startswith("Write docs/design.md"):
@@ -56,7 +58,17 @@ elif step.startswith("Create the project"):
              "import unittest\nclass C(unittest.TestCase):\n    def test_no(self): self.fail()\n"))
 elif step.startswith("Write docs/tickets.json"):
     reqs = ["R-001","R-002","R-003"] if mode == "atomicity-bad" else ["R-001"]
-    if mode == "partial-delivery":
+    if mode == "parallel":
+        # Two independent tickets with non-overlapping files; both in phase 1.
+        w("docs/tickets.json", json.dumps([
+            {"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
+             "files":["src/calc.py"],"tests":["tests/test_calc.py"],
+             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[],"phase":1},
+            {"id":"T-002","title":"multiply","goal":"multiply two numbers","requirements":["R-002"],
+             "files":["src/util.py"],"tests":["tests/test_util.py"],
+             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_util',"depends":[],"phase":1}
+        ]))
+    elif mode == "partial-delivery":
         # Ticket names two files; the agent will only write one on the first attempt.
         w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":reqs,
             "files":["src/calc.py","src/util.py"],"tests":["tests/test_calc.py"],
@@ -82,26 +94,51 @@ elif step.startswith("Make the locked tests pass") and mode == "triage" and not 
     w("src/calc.py", "def add(a, b):\n    return a - b\n")  # Wrong operation
 elif step.startswith("Read docs/tickets.json"):
     bad = mode == "escalate-bad" and not rejected
-    w("docs/escalations.json", json.dumps([{"id":"T-001","mode":"leap" if not bad else "vibes",
-        "target":"make it 100x faster" if not bad else "make it better",
-        "invariant":"every locked test and gate still passes" if not bad else "",
-        "proof":"the benchmark command reports 10x the baseline" if not bad else ""}]))
+    if mode == "parallel":
+        # Two tickets: escalate both.
+        w("docs/escalations.json", json.dumps([
+            {"id":"T-001","mode":"leap","target":"make it 100x faster",
+             "invariant":"every locked test and gate still passes",
+             "proof":"the benchmark command reports 10x the baseline"},
+            {"id":"T-002","mode":"leap","target":"make it 100x faster",
+             "invariant":"every locked test and gate still passes",
+             "proof":"the benchmark command reports 10x the baseline"}
+        ]))
+    else:
+        w("docs/escalations.json", json.dumps([{"id":"T-001","mode":"leap" if not bad else "vibes",
+            "target":"make it 100x faster" if not bad else "make it better",
+            "invariant":"every locked test and gate still passes" if not bad else "",
+            "proof":"the benchmark command reports 10x the baseline" if not bad else ""}]))
 elif step.startswith("Read the ticket brief below"):
     # Think step: write a real analysis. The "thinkthin" mode writes thin filler
     # on the first attempt so the gate rejects it, then writes real analysis.
+    # Parallel mode: detect which ticket and write the appropriate think file.
+    tid = "T-002" if "T-002" in step or "multiply" in step else "T-001"
     if mode == "thinkthin" and not rejected:
-        w("docs/think/T-001.md", "## Understanding\nx\n## Approach\nx\n## Risks\nx\n## Test strategy\nx\n## Done when\nx\n")
+        w(f"docs/think/{tid}.md", "## Understanding\nx\n## Approach\nx\n## Risks\nx\n## Test strategy\nx\n## Done when\nx\n")
+    elif mode == "parallel" and tid == "T-002":
+        w("docs/think/T-002.md",
+          "## Understanding\nThis ticket asks me to implement a multiply function that returns the product of two numbers.\n"
+          "## Approach\nI will write a simple function that multiplies a and b and returns the result.\n"
+          "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
+          "## Test strategy\nI will test mul(2,3) equals 6 and mul(0,0) equals 0 to cover boundary cases.\n"
+          "## Done when\nThe test command passes and mul(2,3) returns 6.\n")
     else:
-        w("docs/think/T-001.md",
+        w(f"docs/think/{tid}.md",
           "## Understanding\nThis ticket asks me to implement an add function that returns the sum of two numbers.\n"
           "## Approach\nI will write a simple function that adds a and b and returns the result.\n"
           "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
           "## Test strategy\nI will test add(2,3) equals 5 and add(0,0) equals 0 to cover boundary cases.\n"
           "## Done when\nThe test command passes and add(2,3) returns 5.\n")
 elif step.startswith("Write ONLY"):
-    good = "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n"
-    weak = "import unittest\nclass T(unittest.TestCase):\n    def test_nothing(self): pass\n"
-    w("tests/test_calc.py", weak if mode == "weaktest" and not rejected else good)
+    # Parallel mode: T-002 writes a test for multiply instead of add.
+    if mode == "parallel" and ("T-002" in step or "multiply" in step):
+        good = "import unittest\nfrom src.util import mul\nclass T(unittest.TestCase):\n    def test_mul(self): self.assertEqual(mul(2,3),6)\n"
+        w("tests/test_util.py", good)
+    else:
+        good = "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n"
+        weak = "import unittest\nclass T(unittest.TestCase):\n    def test_nothing(self): pass\n"
+        w("tests/test_calc.py", weak if mode == "weaktest" and not rejected else good)
 elif step.startswith("Make the locked"):
     body = "def add(a, b):\n    return a + b\n"
     if not rejected:
@@ -123,9 +160,17 @@ elif step.startswith("Make the locked"):
             P("../partial-done").write_text("x")
         else:
             w("src/util.py", "def helper(x):\n    return x\n")
-    w("src/calc.py", body)
+    # Parallel mode: T-002 writes multiply code to src/util.py instead of add.
+    if mode == "parallel" and ("T-002" in step or "multiply" in step):
+        w("src/util.py", "def mul(a, b):\n    return a * b\n")
+    else:
+        w("src/calc.py", body)
 elif step.startswith("Review"):
-    w("docs/reviews/T-001.md", "bad\nVERDICT: CHANGES\n" if mode == "objects" else "ok\nVERDICT: PASS\n")
+    # Parallel mode: T-002 review writes to its own review file.
+    if mode == "parallel" and "T-002" in step:
+        w("docs/reviews/T-002.md", "ok\nVERDICT: PASS\n")
+    else:
+        w("docs/reviews/T-001.md", "bad\nVERDICT: CHANGES\n" if mode == "objects" else "ok\nVERDICT: PASS\n")
 '''
 
 
@@ -137,8 +182,19 @@ def run(mode):
     cmd = json.dumps([sys.executable, str(tmp / "fake.py"), mode])
     toml = (project / "aak.toml").read_text().replace("cmd = []                #", f"cmd = {cmd} #", 1)
     toml = toml.replace("attempts = 4 ", "attempts = 2 ").replace("enabled = true", "enabled = false")
+    if mode == "parallel":
+        # Parallel mode needs git for worktrees and the parallel flag enabled.
+        toml = toml.replace("parallel = false", "parallel = true")
     (project / "aak.toml").write_text(toml)
     (project / "docs" / "idea.md").write_text("A calculator.\n")
+    if mode == "parallel":
+        # Parallel execution uses git worktrees; initialize the project as a git repo.
+        import subprocess as _sp
+        _sp.run(["git", "init", "-q"], cwd=project, check=True)
+        _sp.run(["git", "config", "user.email", "test@aak.local"], cwd=project, check=True)
+        _sp.run(["git", "config", "user.name", "AAK Test"], cwd=project, check=True)
+        _sp.run(["git", "add", "-A"], cwd=project, check=True)
+        _sp.run(["git", "commit", "-q", "-m", "init"], cwd=project, check=True)
     env = {**os.environ, "AAK_STATE_HOME": str(tmp / "state"), "PYTHONDONTWRITEBYTECODE": "1"}
     if mode == "cache-observability":
         # Fake aegis on PATH: reports a version and no findings, so the cache
@@ -187,6 +243,7 @@ EXPECT = {  # mode: (exit code, text that must appear in the log)
     "partial-delivery": (0, "partial delivery"),
     "triage-lessons": (1, "triage lesson"),
     "cache-observability": (0, "Cache:"),
+    "parallel": (0, "T-002: DONE"),
 }
 
 
@@ -399,7 +456,94 @@ def test_triage_pure():
     few = gates.triage_lessons(events[:1], threshold=2)
     if few:
         ok = False; details.append(f"triage_lessons below threshold: got {few}, want []")
+    # triage_effectiveness: diagnosed -> resolved or ineffective
+    eff_events = [
+        {"kind": "triage", "failure_type": "assertion", "step": "impl"},
+        {"kind": "step_rejected", "step": "impl", "category": "assertion"},  # ineffective
+        {"kind": "triage", "failure_type": "exception", "step": "impl"},
+        {"kind": "step_passed", "step": "impl", "attempts": 2},  # resolved
+    ]
+    eff = gates.triage_effectiveness(eff_events)
+    if eff.get("assertion", {}).get("ineffective") != 1:
+        ok = False; details.append(f"triage_effectiveness assertion ineffective: got {eff.get('assertion')}, want ineffective=1")
+    if eff.get("exception", {}).get("resolved") != 1:
+        ok = False; details.append(f"triage_effectiveness exception resolved: got {eff.get('exception')}, want resolved=1")
     return ok, "; ".join(details) if details else "all pure functions correct"
+
+
+def test_scheduler_pure():
+    """Test aak/scheduler.py pure functions. Returns (ok, details)."""
+    import sys as _sys
+    _sys.path.insert(0, str(HERE))
+    from aak import scheduler
+    details = []
+    ok = True
+
+    # phase_groups: tickets grouped by phase, sorted by (priority, id) within phase
+    tickets = [
+        {"id": "T-002", "phase": 1, "priority": "P2", "files": ["src/b.py"], "depends": []},
+        {"id": "T-001", "phase": 1, "priority": "P1", "files": ["src/a.py"], "depends": []},
+        {"id": "T-003", "phase": 2, "priority": "P2", "files": ["src/c.py"], "depends": ["T-001"]},
+    ]
+    groups = scheduler.phase_groups(tickets)
+    if len(groups) != 2:
+        ok = False; details.append(f"phase_groups: got {len(groups)} groups, want 2")
+    if groups[0][0] != 1 or groups[1][0] != 2:
+        ok = False; details.append(f"phase_groups order: got {[g[0] for g in groups]}, want [1, 2]")
+    # Within phase 1: P1 before P2
+    if groups[0][1][0]["id"] != "T-001":
+        ok = False; details.append(f"phase_groups sort: got {groups[0][1][0]['id']}, want T-001 (P1 first)")
+
+    # ready_tickets: dependencies satisfied
+    done = {"T-001"}
+    ready = scheduler.ready_tickets(tickets, done)
+    ready_ids = {t["id"] for t in ready}
+    if "T-002" not in ready_ids:
+        ok = False; details.append(f"ready_tickets: T-002 not ready (no deps), got {ready_ids}")
+    if "T-003" not in ready_ids:
+        ok = False; details.append(f"ready_tickets: T-003 not ready (dep T-001 done), got {ready_ids}")
+    if "T-001" in ready_ids:
+        ok = False; details.append(f"ready_tickets: T-001 already done, got {ready_ids}")
+
+    # conflict_free_groups: tickets sharing files are separated
+    conflicting = [
+        {"id": "T-001", "files": ["src/a.py"], "priority": "P2"},
+        {"id": "T-002", "files": ["src/a.py"], "priority": "P2"},  # conflicts with T-001
+        {"id": "T-003", "files": ["src/c.py"], "priority": "P2"},  # no conflict
+    ]
+    cgroups = scheduler.conflict_free_groups(conflicting)
+    if len(cgroups) != 2:
+        ok = False; details.append(f"conflict_free_groups: got {len(cgroups)} groups, want 2")
+    # T-001 and T-003 should be together (no conflict), T-002 alone
+    group_sizes = sorted(len(g) for g in cgroups)
+    if group_sizes != [1, 2]:
+        ok = False; details.append(f"conflict_free_groups sizes: got {group_sizes}, want [1, 2]")
+
+    # dynamic_timeout: complexity scaling
+    base = 3600
+    s_ticket = {"complexity": "S", "files": ["a.py"]}
+    m_ticket = {"complexity": "M", "files": ["a.py"]}
+    l_ticket = {"complexity": "L", "files": ["a.py"]}
+    if scheduler.dynamic_timeout(s_ticket, base) != 3600:
+        ok = False; details.append(f"dynamic_timeout S: got {scheduler.dynamic_timeout(s_ticket, base)}, want 3600")
+    if scheduler.dynamic_timeout(m_ticket, base) != 5400:
+        ok = False; details.append(f"dynamic_timeout M: got {scheduler.dynamic_timeout(m_ticket, base)}, want 5400")
+    if scheduler.dynamic_timeout(l_ticket, base) != 7200:
+        ok = False; details.append(f"dynamic_timeout L: got {scheduler.dynamic_timeout(l_ticket, base)}, want 7200")
+
+    # schedule_wave: sequential when parallel disabled
+    cfg_seq = {"enforcement": {"parallel": False}}
+    wave, wgroups = scheduler.schedule_wave(tickets, done, cfg_seq)
+    if len(wave) != 1:
+        ok = False; details.append(f"schedule_wave sequential: got {len(wave)} tickets, want 1")
+
+    # schedule_wave: parallel when enabled
+    cfg_par = {"enforcement": {"parallel": True, "max_parallel_workers": 4}}
+    wave, wgroups = scheduler.schedule_wave(tickets, done, cfg_par)
+    if len(wave) < 2:
+        ok = False; details.append(f"schedule_wave parallel: got {len(wave)} tickets, want >= 2")
+
+    return ok, "; ".join(details) if details else "all scheduler pure functions correct"
 
 
 def load_cache():
@@ -480,6 +624,11 @@ def main():
     print(f"{'PASS' if tr_ok else 'FAIL'} triage-pure: {tr_details}")
     failed += not tr_ok
 
+    # Test scheduler pure functions (not a FAKE-agent scenario; runs directly)
+    sc_ok, sc_details = test_scheduler_pure()
+    print(f"{'PASS' if sc_ok else 'FAIL'} scheduler-pure: {sc_details}")
+    failed += not sc_ok
+
     # Run scenarios in parallel
     with ThreadPoolExecutor(max_workers=args.parallel) as executor:
         futures = {executor.submit(run_scenario, mode, args.verbose): mode for mode in modes_to_run}
@@ -498,7 +647,7 @@ def main():
         cache.update(new_cache)
         save_cache(cache)
 
-    total = len(EXPECT) + 4  # +github-pure, +stack-pure, +cache-pure, +triage-pure
+    total = len(EXPECT) + 5  # +github-pure, +stack-pure, +cache-pure, +triage-pure, +scheduler-pure
     print(f"{total - failed}/{total} checks behaved as expected")
     return 1 if failed else 0
 

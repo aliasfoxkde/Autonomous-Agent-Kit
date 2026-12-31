@@ -38,6 +38,8 @@ aegis = true          # scan changed files with aegis when the CLI is present
 opencodifier = true   # stub detection and risk rating when the CLI is present
 amortyx = true        # surface token-optimization audit in the report
 blocker_retries = 1   # retry a blocked ticket this many times with lessons before giving up
+parallel = false      # run non-conflicting tickets concurrently in separate worktrees
+# max_parallel_workers = 4  # cap on concurrent tickets (default: min(4, cpu_count))
 
 # Agent presets (flags match each tool's --help; verify against your installed version):
 #

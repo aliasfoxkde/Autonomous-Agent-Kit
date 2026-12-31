@@ -627,6 +627,40 @@ def triage_lessons(events, threshold=2):
     return lessons
 
 
+def triage_effectiveness(events):
+    """Track whether triaged fixes actually worked. For each step, compare the
+    failure type before and after a triage diagnosis: if the same failure type
+    recurs after a diagnosis, the fix was ineffective. Returns a dict mapping
+    failure_type -> {"diagnosed": n, "resolved": n, "ineffective": n}.
+    Deterministic, from observed events only."""
+    # Group events by step, in order.
+    by_step = {}
+    for e in events:
+        step = e.get("step", "?")
+        by_step.setdefault(step, []).append(e)
+    result = {}
+    for step, evs in by_step.items():
+        # Walk the events for this step; track triage diagnoses and outcomes.
+        last_triage = None  # failure_type of the most recent triage diagnosis
+        for e in evs:
+            kind = e.get("kind")
+            if kind == "triage":
+                last_triage = e.get("failure_type", "unknown")
+                r = result.setdefault(last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0})
+                r["diagnosed"] += 1
+            elif kind == "step_passed" and last_triage:
+                # The step passed after a triage diagnosis: the fix worked.
+                r = result.setdefault(last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0})
+                r["resolved"] += 1
+                last_triage = None
+            elif kind == "step_rejected" and last_triage:
+                # The step was rejected again after a triage diagnosis: ineffective.
+                r = result.setdefault(last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0})
+                r["ineffective"] += 1
+                last_triage = None
+    return result
+
+
 # ---------- Loop and spiral protection ----------
 # Dynamic detection: the same rejection category repeating on the same step is a
 # loop. A ticket failing across multiple steps is a spiral. Both are computed

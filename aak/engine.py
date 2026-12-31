@@ -2,11 +2,13 @@
 import json
 import shutil
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import tomllib
 
-from . import cache, decision, gates, github, insight, quality, triage
+from . import cache, decision, gates, github, insight, quality, scheduler, triage
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
@@ -47,22 +49,51 @@ class Engine:
         self.cfg = tomllib.loads((self.project / "aak.toml").read_text(encoding="utf-8"))
         self.home = state_dir(self.project)
         self.state = read_json(self.home / "state.json", {"done": [], "locked": {}, "tickets": {}, "audits": 0, "decisions": {}, "triage_queue": [], "parallel_work": {}})
+        self._lock = threading.Lock()  # protects shared state writes (events, state.json, log)
+        self._local = threading.local()  # per-thread work root for parallel ticket execution
+
+    @property
+    def work_root(self):
+        """The root for the current thread: its own worktree in parallel mode, or the main root."""
+        return getattr(self._local, "root", self.root)
+
+    @property
+    def in_parallel(self):
+        """True when the current thread is a parallel worker with its own worktree."""
+        return getattr(self._local, "root", None) is not None
+
+    def set_current(self, tid, start):
+        """Track the ticket being built. Parallel threads use thread-local storage to avoid races."""
+        if self.in_parallel:
+            self._local.current = {"id": tid, "start": start}
+        else:
+            self.state["current"] = {"id": tid, "start": start}
+            self.save()
+
+    def get_current(self):
+        """The ticket being built, or None. Parallel threads read their own thread-local."""
+        if self.in_parallel:
+            return getattr(self._local, "current", None)
+        return self.state.get("current")
 
     # ---------- bookkeeping ----------
     def save(self):
-        write_json(self.home / "state.json", self.state)
+        with self._lock:
+            write_json(self.home / "state.json", self.state)
 
     def log(self, message):
         line = f"{time.strftime('%H:%M:%S')} {message}"
-        print(line, flush=True)
-        with (self.home / "aak.log").open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        with self._lock:
+            print(line, flush=True)
+            with (self.home / "aak.log").open("a", encoding="utf-8") as f:
+                f.write(line + "\n")
 
     def event(self, kind, **fields):
         """Append one structured event to the learning log. The post-mortem reads these."""
         record = {"ts": time.time(), "kind": kind, **fields}
-        with (self.home / "events.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
+        with self._lock:
+            with (self.home / "events.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
 
     def read_events(self):
         path = self.home / "events.jsonl"
@@ -283,40 +314,40 @@ class Engine:
         self.log(f"build isolated in worktree {work} on branch {branch}")
 
     def head(self):
-        return git(self.root, "rev-parse", "HEAD").strip()
+        return git(self.work_root, "rev-parse", "HEAD").strip()
 
     def reset(self, commit):
-        git(self.root, "reset", "-q", "--hard", commit)
-        git(self.root, "clean", "-qfd")
+        git(self.work_root, "reset", "-q", "--hard", commit)
+        git(self.work_root, "clean", "-qfd")
 
     def changed(self, base):
-        git(self.root, "add", "-A")
-        out = git(self.root, "diff", "--cached", "--name-only", "--no-renames", "-z", base)
+        git(self.work_root, "add", "-A")
+        out = git(self.work_root, "diff", "--cached", "--name-only", "--no-renames", "-z", base)
         return [f for f in out.split("\0") if f]
 
     def commit(self, message):
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-q", "--allow-empty", "-m", message)
+        git(self.work_root, "add", "-A")
+        git(self.work_root, "commit", "-q", "--allow-empty", "-m", message)
 
     def protected_snapshot(self):
-        files = git(self.root, "ls-files", "-z").split("\0")
+        files = git(self.work_root, "ls-files", "-z").split("\0")
         patterns = ALWAYS_PROTECTED + self.state.get("protected", [])
         names = {f for f in files if f and matches(f, patterns)} | set(self.state["locked"])
-        return {f: digest(self.root / f) for f in names}
+        return {f: digest(self.work_root / f) for f in names}
 
     # ---------- one agent call ----------
     def prompt(self, skill, task, failure, ticket=None):
-        parts = [(self.root / "AGENTS.md").read_text(encoding="utf-8")]
+        parts = [(self.work_root / "AGENTS.md").read_text(encoding="utf-8")]
         for name in ("standards", skill):
-            parts.append((self.root / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
+            parts.append((self.work_root / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
         persona = self.cfg["agent"].get("persona")
         if persona:
-            path = self.root / "personas" / f"{persona}.md"
+            path = self.work_root / "personas" / f"{persona}.md"
             if not path.is_file():
-                available = ", ".join(sorted(p.stem for p in (self.root / "personas").glob("*.md")))
+                available = ", ".join(sorted(p.stem for p in (self.work_root / "personas").glob("*.md")))
                 raise SystemExit(f"persona '{persona}' not found in personas/ (available: {available})")
             parts.append(path.read_text(encoding="utf-8"))
-        tools = self.root / "docs" / "tools.md"
+        tools = self.work_root / "docs" / "tools.md"
         if tools.exists():
             parts.append(tools.read_text(encoding="utf-8"))
         # Domain-aware guidance: detect the ticket's domain and inject relevant guidance.
@@ -369,7 +400,7 @@ class Engine:
             impl_files = ticket.get("files", [])
             code = ""
             for f in impl_files:
-                path = self.root / f
+                path = self.work_root / f
                 if path.exists():
                     code += path.read_text(encoding="utf-8") + "\n"
             if code:
@@ -379,8 +410,9 @@ class Engine:
                     parts.append(formatted)
         return "\n\n".join(parts)
 
-    def call_agent(self, text, interactive=False, step_name=None):
-        prompt_file = self.home / "prompt.md"
+    def call_agent(self, text, interactive=False, step_name=None, timeout=None):
+        # Per-thread prompt file: parallel tickets must not clobber each other's prompt.
+        prompt_file = self.home / f"prompt-{threading.get_ident()}.md"
         prompt_file.write_text(text, encoding="utf-8")
         agent = self.cfg["agent"]
         cmd = agent["interactive_cmd" if interactive else "cmd"]
@@ -394,8 +426,10 @@ class Engine:
         piped = not interactive and argv == cmd
         payload = json.dumps({"message": text}) + "\n" if agent.get("json_pipe") else text
         argv[0] = shutil.which(argv[0]) or argv[0]  # finds .cmd shims on Windows
+        # Dynamic timeout: caller may scale by ticket complexity; fall back to config.
+        effective_timeout = timeout if timeout is not None else agent.get("timeout_seconds", 3600)
         try:
-            result = subprocess.run(argv, cwd=self.root, timeout=None if interactive else agent.get("timeout_seconds", 3600),
+            result = subprocess.run(argv, cwd=self.work_root, timeout=None if interactive else effective_timeout,
                            input=payload if piped else None, text=True, encoding="utf-8",
                            stdin=None if interactive or piped else subprocess.DEVNULL,
                            capture_output=True)
@@ -409,20 +443,26 @@ class Engine:
             raise Reject("The agent ran out of time. Do less per step.") from err
         except FileNotFoundError as err:
             raise SystemExit(f"Agent command not found: {argv[0]}") from err
+        finally:
+            prompt_file.unlink(missing_ok=True)
 
     def attempt_step(self, name, skill, task, check, interactive=False, tries=None, ticket=None):
         """Run a step until its gate passes. Returns False if every attempt is rejected."""
         base, failure = self.head(), ""
         limit = tries or self.cfg.get("attempts", 4)
+        # Dynamic timeout: scale by ticket complexity when a ticket is attached.
+        timeout = None
+        if ticket:
+            timeout = scheduler.dynamic_timeout(ticket, self.cfg["agent"].get("timeout_seconds", 3600))
         for n in range(1, limit + 1):
             self.log(f"{name}: attempt {n}/{limit}")
             before = self.protected_snapshot()
             try:
                 use = "diagnose" if failure and n == limit and skill == "implement" else skill
-                self.call_agent(self.prompt(use, task, failure, ticket), interactive, step_name=name)
+                self.call_agent(self.prompt(use, task, failure, ticket), interactive, step_name=name, timeout=timeout)
                 if self.head() != base:
-                    git(self.root, "reset", "-q", "--soft", base)
-                after = {f: digest(self.root / f) for f in before}
+                    git(self.work_root, "reset", "-q", "--soft", base)
+                after = {f: digest(self.work_root / f) for f in before}
                 touched = sorted(f for f in before if before[f] != after[f])
                 if touched:
                     raise Reject(f"Protected or locked files changed: {touched}")
@@ -430,7 +470,7 @@ class Engine:
                 new_protected = [f for f in changed if matches(f, ALWAYS_PROTECTED)]
                 if new_protected:
                     raise Reject(f"Files added in protected places: {new_protected}")
-                gates.claims(self.root, base)
+                gates.claims(self.work_root, base)
                 check(base, changed)
                 self.event("step_passed", step=name, skill=skill, attempts=n)
                 return True
@@ -476,14 +516,14 @@ class Engine:
                 # Quality dimension checks: detect failures across performance, output quality,
                 # context efficiency, edge cases, memory, and other dimensions.
                 if enforcement.get("quality_checks", True):
-                    quality_result = quality.run_quality_improvement(self.root, base)
+                    quality_result = quality.run_quality_improvement(self.work_root, base)
                     if quality_result["summary"]["total_failures"] > 0:
                         # Inject quality failure summary into the failure text
                         failure += f"\n\nQUALITY DIMENSION FAILURES DETECTED: {quality_result['summary']['total_failures']}\n"
                         for f in quality_result["failures"][:5]:  # Show first 5
                             failure += f"- [{f.dimension.value}] {f.category}: {f.description}\n"
                 if interactive:  # keep the human's answers; the next session repairs the file
-                    git(self.root, "reset", "-q")
+                    git(self.work_root, "reset", "-q")
                 else:
                     self.reset(base)
         return False
@@ -560,13 +600,13 @@ class Engine:
 
     # ---------- building ----------
     def locked_ok(self):
-        stale = [f for f, h in self.state["locked"].items() if digest(self.root / f) != h]
+        stale = [f for f, h in self.state["locked"].items() if digest(self.work_root / f) != h]
         if stale:
             raise Reject(f"Locked tests changed: {stale}")
 
     def escalated(self, tid):
         """The delusional escalation for a ticket, if the escalate stage produced one."""
-        path = self.root / "docs" / "escalations.json"
+        path = self.work_root / "docs" / "escalations.json"
         if not path.exists():
             return None
         try:
@@ -580,13 +620,12 @@ class Engine:
 
     def build_ticket(self, ticket):
         tid = ticket["id"]
-        current = self.state.get("current") or {}
+        current = self.get_current() or {}
         if current.get("id") == tid:  # interrupted mid-ticket: start it again from clean
             self.reset(current["start"])
         start = self.head()
-        self.state["current"] = {"id": tid, "start": start}
-        self.save()
-        config = gates.load_gates(self.root)
+        self.set_current(tid, start)
+        config = gates.load_gates(self.work_root)
         brief = "\n".join(f"{k}: {ticket[k]}" for k in ("id", "title", "goal", "requirements", "files", "tests", "test_cmd"))
         esc = self.escalated(tid)
         if esc:
@@ -598,7 +637,7 @@ class Engine:
         if self.cfg.get("enforcement", {}).get("think", True):
             def think_ok(_base, changed):
                 gates.only_changed(changed, [f"docs/think/{tid}.md"], "The think step")
-                gates.think_plan(self.root, tid)
+                gates.think_plan(self.work_root, tid)
 
             if not self.attempt_step(f"{tid}-think", "think",
                                      "Read the ticket brief below. Write docs/think/" + tid + ".md analysing the "
@@ -611,8 +650,8 @@ class Engine:
             gates.only_changed(changed, ticket["tests"], "The test step")
             if not changed:
                 raise Reject("No test file was written")
-            gates.hygiene(self.root, base)
-            code, out = sh(ticket["test_cmd"], self.root)
+            gates.hygiene(self.work_root, base)
+            code, out = sh(ticket["test_cmd"], self.work_root)
             if code == 0:
                 raise Reject("The new tests pass before any implementation, so they prove nothing:\n" + out[-2000:])
 
@@ -623,26 +662,26 @@ class Engine:
 
         def green(base, changed):
             gates.only_changed(changed, ticket["files"], "The implement step")
-            gates.hygiene(self.root, base)
+            gates.hygiene(self.work_root, base)
             # Decision framework enforcement: catch stubs, laziness, and structural issues early
             enforcement = self.cfg.get("enforcement", {})
             if enforcement.get("decision_framework", True):
-                code_text = "\n".join((self.root / f).read_text(encoding="utf-8", errors="replace")
-                                      for f in changed if (self.root / f).is_file())
-                gates.enforce_decision_framework(self.root, ticket, code_text)
+                code_text = "\n".join((self.work_root / f).read_text(encoding="utf-8", errors="replace")
+                                      for f in changed if (self.work_root / f).is_file())
+                gates.enforce_decision_framework(self.work_root, ticket, code_text)
             for _ in range(2):  # twice: a result that changes between runs is a defect
-                code, out = sh(ticket["test_cmd"], self.root)
+                code, out = sh(ticket["test_cmd"], self.work_root)
                 if code:
                     raise Reject(f"{ticket['test_cmd']} failed:\n{out[-4000:]}")
                 # Success verification: ensure the pass is real, not vacuous
                 enforcement = self.cfg.get("enforcement", {})
                 if enforcement.get("triage", True):
-                    test_code = "\n".join((self.root / f).read_text(encoding="utf-8", errors="replace")
-                                         for f in ticket.get("tests", []) if (self.root / f).is_file())
+                    test_code = "\n".join((self.work_root / f).read_text(encoding="utf-8", errors="replace")
+                                         for f in ticket.get("tests", []) if (self.work_root / f).is_file())
                     is_real, reason = triage.verify_success(test_code, out)
                     if not is_real:
                         raise Reject(f"Test pass is vacuous: {reason}")
-            gates.run_gates(self.root, config)
+            gates.run_gates(self.work_root, config)
             self.locked_ok()
             if self.changed(base) != changed:
                 raise Reject("Running the gates changed tracked or new files; add build output to .gitignore")
@@ -651,15 +690,15 @@ class Engine:
             # Dynamic skipping: nothing changed -> nothing to scan or decide.
             enforcement = self.cfg.get("enforcement", {})
             if enforcement.get("aegis", True):
-                findings, scanned = gates.aegis_scan_incremental(self.root, changed)
+                findings, scanned = gates.aegis_scan_incremental(self.work_root, changed)
                 if findings:
                     raise Reject("Aegis found bad patterns in the changed files:\n" + "\n".join(findings))
                 if scanned:
                     self.state.setdefault("decisions", {})[tid] = {"aegis_scanned": scanned}
             if enforcement.get("opencodifier", True):
-                code_text = "\n".join((self.root / f).read_text(encoding="utf-8", errors="replace")
-                                      for f in changed if (self.root / f).is_file())
-                stub = gates.opencodifier_stub_check(self.root, code_text)
+                code_text = "\n".join((self.work_root / f).read_text(encoding="utf-8", errors="replace")
+                                      for f in changed if (self.work_root / f).is_file())
+                stub = gates.opencodifier_stub_check(self.work_root, code_text)
                 if stub:
                     # OpenCodifier is a model, not a deterministic gate. The built-in
                     # lexical model cannot reliably discriminate stubs from real code
@@ -688,15 +727,15 @@ class Engine:
                 break
             verdict.write_text(findings, encoding="utf-8")
             # OpenCodifier risk rating: an advisory signal fed back to the agent.
-            diff_text = git(self.root, "diff", start, "HEAD")
-            risk = gates.opencodifier_risk_rating(self.root, diff_text)
+            diff_text = git(self.work_root, "diff", start, "HEAD")
+            risk = gates.opencodifier_risk_rating(self.work_root, diff_text)
             if risk and risk[0] in ("high", "critical") and risk[1] >= 0.6:
                 findings += (f"\n\nOpenCodifier rates this change as {risk[0]} risk "
                              f"(confidence {risk[1]:.2f}). Address the risk before merging.")
         else:
             self.log(f"{tid}: review findings remain open")
             self.state["tickets"].setdefault(tid, {})["open_review"] = findings[:2000]
-        git(self.root, "reset", "-q", "--soft", start)
+        git(self.work_root, "reset", "-q", "--soft", start)
         self.commit(f"{tid}: {ticket['title']}")
         # Autonomous continuation: verify the agent actually did the work before
         # marking done. A lazy model may claim completion without evidence.
@@ -705,13 +744,13 @@ class Engine:
             self.event("premature_done", ticket=tid)
             self.reset(start)
             return False
-        self.state["locked"].update({f: digest(self.root / f) for f in tests if (self.root / f).exists()})
+        self.state["locked"].update({f: digest(self.work_root / f) for f in tests if (self.work_root / f).exists()})
         return True
 
     def verify_ticket_done(self, ticket, start):
         """Deterministic check that the ticket's work is actually present. Catches premature-done."""
         # 1. The test file must exist and the test command must pass.
-        code, out = sh(ticket["test_cmd"], self.root)
+        code, out = sh(ticket["test_cmd"], self.work_root)
         if code != 0:
             self.log(f"{ticket['id']}: verify failed: tests do not pass: {out[-500:]}")
             return False
@@ -730,7 +769,7 @@ class Engine:
             return False
         # 3. The think plan must exist if the think step was required.
         if self.cfg.get("enforcement", {}).get("think", True):
-            think_path = self.root / "docs" / "think" / f"{ticket['id']}.md"
+            think_path = self.work_root / "docs" / "think" / f"{ticket['id']}.md"
             if not think_path.exists():
                 self.log(f"{ticket['id']}: verify failed: think plan missing")
                 return False
@@ -738,12 +777,12 @@ class Engine:
 
     def review(self, ticket, start):
         """A separate session reads the diff. Returns findings text, or None when it passes."""
-        report = self.root / "docs" / "reviews" / f"{ticket['id']}.md"
+        report = self.work_root / "docs" / "reviews" / f"{ticket['id']}.md"
         found = {}
 
         def verdict_ok(_base, changed):
             gates.only_changed(changed, [f"docs/reviews/{ticket['id']}.md"], "The review step")
-            text = gates.text_of(self.root, f"docs/reviews/{ticket['id']}.md")
+            text = gates.text_of(self.work_root, f"docs/reviews/{ticket['id']}.md")
             lines = text.strip().splitlines()
             if lines[-1] not in ("VERDICT: PASS", "VERDICT: CHANGES"):
                 raise Reject("The last line must be 'VERDICT: PASS' or 'VERDICT: CHANGES'")
@@ -764,7 +803,7 @@ class Engine:
 
         def split_ok(_base, changed):
             gates.only_changed(changed, ["docs/tickets.json"], "The split step")
-            new = gates.load_tickets(self.root)
+            new = gates.load_tickets(self.work_root)
             old = [t for t in tickets if t["id"] != tid]
             kept = [t for t in new if not (t["id"].startswith(tid) and t["id"] != tid)]
             strip = [{k: v for k, v in t.items() if k != "depends"} for t in old]
@@ -780,71 +819,161 @@ class Engine:
         return True
 
     def build(self):
+        """Build all tickets. Phase-aware, dependency-driven, parallel when enabled.
+
+        The scheduler decides which tickets run together: tickets in the same phase
+        with no file conflicts run concurrently in separate worktrees. Tickets with
+        dependencies wait for their prerequisites. Dynamic timeouts scale by complexity.
+        """
         max_retries = self.cfg.get("enforcement", {}).get("blocker_retries", 1)
         enforcement = self.cfg.get("enforcement", {})
-        parallel_enabled = enforcement.get("parallel_triage", False)
-        
+        parallel_enabled = enforcement.get("parallel", False)
+
         while True:
             tickets = gates.load_tickets(self.root)
             status = self.state["tickets"]
             done = {t for t, s in status.items() if s.get("status") == "done"}
-            pending = [t for t in tickets if status.get(t["id"], {}).get("status") not in ("done", "blocked")
-                    and set(t["depends"]) <= done]
-            pending.sort(key=lambda t: (t.get("phase", 0), t.get("priority", "P2"), t["id"]))
-            if not pending:
-                return
-            
-            # Parallel execution: if triage is active, check if we can work on other tickets
-            triage_queue = self.get_triage_queue()
-            if parallel_enabled and triage_queue:
-                # Find a ticket that doesn't depend on triage tickets
-                for ticket in pending:
-                    if self.can_work_in_parallel(ticket["id"], triage_queue):
-                        break
-                else:
-                    # No parallel work available, wait for triage
-                    self.log("All remaining tickets depend on triage; waiting...")
+
+            # Phase-aware scheduling: process one phase at a time.
+            phases = scheduler.phase_groups(tickets)
+            # Find the first phase with pending (not done, not blocked) tickets.
+            current_phase = None
+            for phase, phase_tickets in phases:
+                pending_in_phase = [t for t in phase_tickets
+                                    if status.get(t["id"], {}).get("status") not in ("done", "blocked")]
+                if pending_in_phase:
+                    current_phase = phase
                     break
+            if current_phase is None:
+                return  # all phases complete
+
+            # Compute the next parallel wave within this phase.
+            phase_tickets = [t for _, pt in phases if _ == current_phase for t in pt]
+            wave, wave_groups = scheduler.schedule_wave(phase_tickets, done, self.cfg)
+            if not wave:
+                return  # no ready tickets in this phase (all blocked or waiting on deps)
+
+            if parallel_enabled and len(wave) > 1:
+                # Parallel execution: run conflict-free tickets concurrently.
+                self.log(f"Phase {current_phase}: running {len(wave)} tickets in parallel "
+                         f"({len(wave_groups)} conflict-free groups)")
+                self.event("parallel_wave", phase=current_phase, tickets=[t["id"] for t in wave],
+                           groups=len(wave_groups))
+                self._build_wave_parallel(wave, wave_groups, tickets, status, max_retries)
             else:
-                ticket = pending[0]
-            
-            tid = ticket["id"]
-            if self.build_ticket(ticket):
-                status.setdefault(tid, {}).update(status="done", commit=self.head())
-                self.log(f"{tid}: DONE")
-                self.event("ticket_done", ticket=tid)
-            elif not self.split(ticket, tickets):
-                # Dynamic spiral protection: a ticket failing across multiple steps
-                # is a spiral. Escalate the intervention based on spiral depth.
-                spirals = gates.detect_spirals(self.read_events(), threshold=2)
-                spiral_hit = any(prefix == tid for prefix, _ in spirals)
-                spiral_level = 0
-                if spiral_hit:
-                    for prefix, steps in spirals:
-                        if prefix == tid:
-                            spiral_level = len(steps)
-                intervention = gates.spiral_intervention(spiral_level) if spiral_hit else ""
-                if intervention:
-                    self.log(f"{tid}: SPIRAL DETECTED (level {spiral_level}); {intervention[:80]}")
-                    self.event("spiral_detected", ticket=tid, level=spiral_level, steps=spiral_level)
-                # Autonomous continuation: a blocked ticket is not the end. Update
-                # lessons from the failure and retry with a different approach,
-                # bounded by blocker_retries. Only give up when retries are exhausted.
-                retries = status.get(tid, {}).get("retries", 0)
-                if retries < max_retries:
-                    status.setdefault(tid, {})["retries"] = retries + 1
-                    self.postmortem()  # refresh lessons so the retry benefits from them
-                    self.log(f"{tid}: BLOCKED (retry {retries + 1}/{max_retries}); retrying with lessons")
-                    self.event("ticket_retry", ticket=tid, retry=retries + 1)
-                    # No status set: the ticket re-enters the pending list on the next loop.
-                else:
-                    status.setdefault(tid, {})["status"] = "blocked"
-                    self.log(f"{tid}: BLOCKED; continuing with independent tickets")
-                    self.event("ticket_blocked", ticket=tid)
-            else:
-                self.event("ticket_split", ticket=tid)
+                # Sequential execution: one ticket at a time.
+                ticket = wave[0]
+                self._build_one(ticket, tickets, status, max_retries)
+
+            # After the wave, merge completed work back and continue.
+            self._merge_wave_results(wave)
             self.state.pop("current", None)
             self.save()
+
+    def _build_wave_parallel(self, wave, wave_groups, tickets, status, max_retries):
+        """Run a wave of tickets in parallel, each in its own worktree."""
+        results = {}
+
+        def build_in_worktree(ticket, group_idx):
+            """Build one ticket in an isolated worktree. Returns (tid, success)."""
+            tid = ticket["id"]
+            worktree = self.project / f".aak-parallel-{tid}"
+            branch = f"aak/parallel-{tid}"
+            try:
+                # Create an isolated worktree for this ticket.
+                git(self.project, "worktree", "add", "-q", "-b", branch, str(worktree))
+            except RuntimeError:
+                git(self.project, "worktree", "prune")
+                try:
+                    git(self.project, "worktree", "add", "-q", "-f", str(worktree), branch)
+                except RuntimeError:
+                    self.log(f"{tid}: parallel worktree failed; falling back to sequential")
+                    return tid, self._build_one_sequential(ticket, tickets, status, max_retries)
+
+            # Point this thread at the worktree.
+            self._local.root = worktree
+            try:
+                success = self._build_one_sequential(ticket, tickets, status, max_retries)
+                return tid, success
+            finally:
+                self._local.root = None
+                # Clean up the worktree.
+                try:
+                    git(self.project, "worktree", "remove", "-q", "--force", str(worktree))
+                    git(self.project, "branch", "-D", "-q", branch)
+                except RuntimeError:
+                    pass  # worktree cleanup is best-effort; the branch merge handles the rest
+
+        with ThreadPoolExecutor(max_workers=len(wave)) as executor:
+            futures = {}
+            for group_idx, group in enumerate(wave_groups):
+                for ticket in group:
+                    futures[executor.submit(build_in_worktree, ticket, group_idx)] = ticket["id"]
+            for future in as_completed(futures):
+                tid, success = future.result()
+                results[tid] = success
+
+        # Record results.
+        for tid, success in results.items():
+            if success:
+                status.setdefault(tid, {}).update(status="done", commit=self.head())
+                self.log(f"{tid}: DONE (parallel)")
+                self.event("ticket_done", ticket=tid, parallel=True)
+
+    def _build_one_sequential(self, ticket, tickets, status, max_retries):
+        """Build one ticket with retry/split/spiral logic. Returns True if done."""
+        tid = ticket["id"]
+        if self.build_ticket(ticket):
+            return True
+        if self.split(ticket, tickets):
+            self.event("ticket_split", ticket=tid)
+            return False
+        # Dynamic spiral protection.
+        spirals = gates.detect_spirals(self.read_events(), threshold=2)
+        spiral_hit = any(prefix == tid for prefix, _ in spirals)
+        spiral_level = 0
+        if spiral_hit:
+            for prefix, steps in spirals:
+                if prefix == tid:
+                    spiral_level = len(steps)
+        intervention = gates.spiral_intervention(spiral_level) if spiral_hit else ""
+        if intervention:
+            self.log(f"{tid}: SPIRAL DETECTED (level {spiral_level}); {intervention[:80]}")
+            self.event("spiral_detected", ticket=tid, level=spiral_level, steps=spiral_level)
+        # Autonomous continuation: retry with lessons, bounded by blocker_retries.
+        retries = status.get(tid, {}).get("retries", 0)
+        if retries < max_retries:
+            status.setdefault(tid, {})["retries"] = retries + 1
+            self.postmortem()
+            self.log(f"{tid}: BLOCKED (retry {retries + 1}/{max_retries}); retrying with lessons")
+            self.event("ticket_retry", ticket=tid, retry=retries + 1)
+            return False
+        status.setdefault(tid, {})["status"] = "blocked"
+        self.log(f"{tid}: BLOCKED; continuing with independent tickets")
+        self.event("ticket_blocked", ticket=tid)
+        return False
+
+    def _build_one(self, ticket, tickets, status, max_retries):
+        """Sequential path: build one ticket on the main worktree."""
+        tid = ticket["id"]
+        success = self._build_one_sequential(ticket, tickets, status, max_retries)
+        if success:
+            status.setdefault(tid, {}).update(status="done", commit=self.head())
+            self.log(f"{tid}: DONE")
+            self.event("ticket_done", ticket=tid)
+
+    def _merge_wave_results(self, wave):
+        """After a parallel wave, merge each completed ticket's branch into the main worktree."""
+        for ticket in wave:
+            tid = ticket["id"]
+            branch = f"aak/parallel-{tid}"
+            if self.state["tickets"].get(tid, {}).get("status") == "done":
+                try:
+                    git(self.root, "merge", "-q", "--no-ff", "-m", f"aak: merge {tid}", branch)
+                    self.log(f"{tid}: merged into main worktree")
+                except RuntimeError as e:
+                    self.log(f"{tid}: merge conflict or failure: {str(e).strip()[:100]}")
+                    # Keep the branch; the ticket stays done but work is on the branch.
 
     # ---------- audit and report ----------
     def audit(self):
@@ -1018,6 +1147,16 @@ class Engine:
         if triage_counts:
             pm_lines.append("- Triage diagnoses: "
                             + ", ".join(f"{k} x{v}" for k, v in sorted(triage_counts.items())))
+        # Triage fix-effectiveness: did the suggested fixes actually work?
+        effectiveness = gates.triage_effectiveness(self.read_events())
+        if effectiveness:
+            parts = []
+            for ft, stats in sorted(effectiveness.items()):
+                if stats["diagnosed"]:
+                    parts.append(f"{ft}: {stats['resolved']}/{stats['diagnosed']} resolved"
+                                 + (f", {stats['ineffective']} ineffective" if stats["ineffective"] else ""))
+            if parts:
+                pm_lines.append("- Triage fix effectiveness: " + "; ".join(parts))
         # Cache observability: how much repeated work the content-digest cache saved.
         cache_stats = cache.stats()
         if cache_stats["hits"] or cache_stats["misses"]:
