@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import tomllib
 
-from . import cache, decision, gates, github, insight, quality, scheduler, triage
+from . import cache, decision, gates, github, insight, quality, scheduler, triage, validate
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
@@ -131,31 +131,6 @@ class Engine:
                 item["completed_at"] = time.time()
                 break
         self.save()
-
-    def get_dependent_tickets(self, ticket_id: str) -> list:
-        """Get tickets that depend on the given ticket."""
-        tickets = gates.load_tickets(self.root)
-        dependents = []
-        for t in tickets:
-            if ticket_id in t.get("depends", []):
-                dependents.append(t["id"])
-        return dependents
-
-    def can_work_in_parallel(self, ticket_id: str, triage_queue: list) -> bool:
-        """Check if a ticket can be worked on while triage is resolving another."""
-        triage_ids = {item["ticket_id"] for item in triage_queue}
-        if not triage_ids:
-            return True
-        
-        # Check if this ticket depends on any ticket in triage
-        tickets = gates.load_tickets(self.root)
-        for t in tickets:
-            if t["id"] == ticket_id:
-                deps = set(t.get("depends", []))
-                # If no dependency on triage tickets, can work in parallel
-                return not (deps & triage_ids)
-        
-        return True
 
     def lessons(self):
         """Deterministic lessons from past runs, injected into every prompt. Empty on a fresh state."""
@@ -497,12 +472,7 @@ class Engine:
                     triage_text += "\n\n" + triage.format_diagnosis(diagnosis)
                     triage_text += "\n\n" + triage.format_fix_hypothesis(hypothesis)
                     failure += "\n\n" + triage_text
-                    
-                    # Queue for parallel resolution if enabled
-                    if enforcement.get("parallel_triage", False) and name.endswith("-impl"):
-                        ticket_id = name.replace("-impl", "")
-                        self.queue_triage(ticket_id, failure)
-                
+
                 # Dynamic loop protection: same step + same category repeating is a loop.
                 # Inject a loop-specific instruction into the next attempt's failure text.
                 loops = gates.detect_loops(self.read_events(), threshold=2)
@@ -824,10 +794,28 @@ class Engine:
         The scheduler decides which tickets run together: tickets in the same phase
         with no file conflicts run concurrently in separate worktrees. Tickets with
         dependencies wait for their prerequisites. Dynamic timeouts scale by complexity.
+
+        Before the first build the plan is validated (dependency cycles and
+        cross-phase dependencies) and each phase is written to a derived file
+        under the state home, so a bad plan is caught before any tokens are spent
+        building it.
         """
         max_retries = self.cfg.get("enforcement", {}).get("blocker_retries", 1)
         enforcement = self.cfg.get("enforcement", {})
         parallel_enabled = enforcement.get("parallel", False)
+
+        # Pre-build validation: catch a bad plan before spending tokens on it.
+        first_tickets = gates.load_tickets(self.root)
+        problems = validate.validate_plan(first_tickets, self.root)
+        if problems:
+            self.log("Plan validation failed; refusing to build:")
+            for p in problems:
+                self.log(f"  - {p}")
+            self.event("plan_invalid", problems=problems)
+            raise SystemExit("docs/tickets.json has plan problems; fix them before building.")
+        # Derived per-phase ticket files: one file per phase under the state home.
+        for phase, path, count in scheduler.split_phase_files(first_tickets, self.home):
+            self.log(f"phase {phase}: wrote {count} tickets to {path}")
 
         while True:
             tickets = gates.load_tickets(self.root)
@@ -859,7 +847,10 @@ class Engine:
                          f"({len(wave_groups)} conflict-free groups)")
                 self.event("parallel_wave", phase=current_phase, tickets=[t["id"] for t in wave],
                            groups=len(wave_groups))
-                self._build_wave_parallel(wave, wave_groups, tickets, status, max_retries)
+                if not self._build_wave_parallel(wave, wave_groups, tickets, status, max_retries):
+                    # Refused (e.g. dirty worktree): fall back to sequential for this wave.
+                    for ticket in wave:
+                        self._build_one(ticket, tickets, status, max_retries)
             else:
                 # Sequential execution: one ticket at a time.
                 ticket = wave[0]
@@ -871,7 +862,16 @@ class Engine:
             self.save()
 
     def _build_wave_parallel(self, wave, wave_groups, tickets, status, max_retries):
-        """Run a wave of tickets in parallel, each in its own worktree."""
+        """Run a wave of tickets in parallel, each in its own worktree.
+
+        A dirty main worktree would make `git worktree add` branch from uncommitted
+        state and produce inconsistent merges, so the wave is refused when the main
+        worktree has uncommitted changes. The caller falls back to sequential.
+        """
+        if git(self.root, "status", "--porcelain").strip():
+            self.log("parallel wave refused: main worktree has uncommitted changes")
+            self.event("parallel_refused", reason="dirty_worktree")
+            return False
         results = {}
 
         def build_in_worktree(ticket, group_idx):

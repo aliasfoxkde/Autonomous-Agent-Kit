@@ -11,6 +11,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tomllib
 
 from .core import git
 from .engine import Engine
@@ -260,6 +261,42 @@ def cmd_mcp(args):
     return 0
 
 
+def cmd_plan(root):
+    """Print the build plan without building: phases, waves, timeouts, validation.
+
+    Deterministic inspection only. Reads docs/tickets.json, runs the same
+    pre-build validation the engine runs, and prints what the scheduler would do.
+    """
+    from . import gates, scheduler, validate
+    try:
+        tickets = gates.load_tickets(root)
+    except Exception as e:
+        print(f"tickets invalid: {e}")
+        return 1
+    problems = validate.validate_plan(tickets, root)
+    if problems:
+        print("Plan validation FAILED:")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+    print("Plan validation: OK")
+    cfg = tomllib.loads((root / "aak.toml").read_text(encoding="utf-8"))
+    base_timeout = cfg.get("agent", {}).get("timeout_seconds", 3600)
+    for phase, phase_tickets in scheduler.phase_groups(tickets):
+        print(f"\nPhase {phase} ({len(phase_tickets)} tickets):")
+        for t in phase_tickets:
+            timeout = scheduler.dynamic_timeout(t, base_timeout)
+            deps = ", ".join(t.get("depends", [])) or "-"
+            print(f"  {t['id']} [{t.get('priority', 'P2')}/{t.get('complexity', 'S')}] "
+                  f"{t['title']} (deps: {deps}, timeout: {timeout}s)")
+        wave, groups = scheduler.schedule_wave(phase_tickets, set(), cfg)
+        if len(groups) > 1:
+            print(f"  parallel: {len(wave)} tickets in {len(groups)} conflict-free groups")
+            for i, g in enumerate(groups):
+                print(f"    group {i}: {', '.join(t['id'] for t in g)}")
+    return 0
+
+
 def cmd_tools(args):
     """Check availability of the extended tooling modules and declared integrations."""
     from . import browser, model3d, sandbox, vision
@@ -301,6 +338,10 @@ def main(argv=None):
     p_run = sub.add_parser("run", help="build autonomously (interview is opt-in)")
     p_run.add_argument("--interview", action="store_true", help="interview the human first (opt-in)")
     p_run.add_argument("--assume", action="store_true", help="deprecated: use default autonomous mode")
+    p_run.add_argument("--dry-run", action="store_true",
+                       help="print the plan (phases, waves, timeouts) without building")
+    p_plan = sub.add_parser("plan", help="print the build plan: phases, waves, timeouts, validation")
+    p_plan.add_argument("--path", help="project directory (default: cwd)")
     sub.add_parser("status", help="show planning and ticket progress")
     p_feedback = sub.add_parser("feedback", help="process user feedback from docs/feedback.jsonl")
     p_feedback.add_argument("--path", help="project directory (default: cwd)")
@@ -341,6 +382,9 @@ def main(argv=None):
 
     if command == "init":
         return cmd_init(args)
+    if command == "plan":
+        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        return cmd_plan(root)
     if command == "install":
         return cmd_install(args)
     if command == "gates":
@@ -385,6 +429,9 @@ def main(argv=None):
     idea = root / "docs" / "idea.md"
     if not idea.exists() or "REPLACE THIS" in idea.read_text(encoding="utf-8"):
         sys.exit("Describe what you want in docs/idea.md first.")
+    if "--dry-run" in argv:
+        # Dry run: print the plan without building. Requires a built plan already.
+        return cmd_plan(root)
     engine.init_repo()
     doctor(engine.root)
     if git(engine.root, "status", "--porcelain").strip():

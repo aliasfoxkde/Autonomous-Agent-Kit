@@ -25,12 +25,21 @@ Options:
 Build autonomously, end to end.
 
 ```bash
-aak run [--interview]
+aak run [--interview] [--dry-run]
 ```
 
 Options:
 - `--interview`: interview the human first (opt-in; the default is fully autonomous)
 - `--assume`: deprecated; autonomous is the default
+- `--dry-run`: print the plan (phases, waves, timeouts) without building
+
+### plan
+
+Print the build plan without building: validation results, phases, tickets with priority/complexity/deps/timeout, and the conflict-free groups the scheduler would run.
+
+```bash
+aak plan [--path DIR]
+```
 
 ### status
 

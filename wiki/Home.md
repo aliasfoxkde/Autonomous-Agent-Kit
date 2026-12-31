@@ -17,6 +17,7 @@ Start with the [README](https://github.com/aliasfoxkde/Autonomous-Agent-Kit#read
 - [Gates and Checks](Gates-and-Checks) — hygiene, claims, scope, protected, canaries
 - [Enforcement](Enforcement) — what is enforced in code, and the limits
 - [Tickets and Escalation](Tickets-and-Escalation) — priority, complexity, phases, delusional goals
+- [Parallel Execution](Parallel-Execution) — waves, worktrees, conflict-free groups, dynamic timeouts
 - [Skills and Personas](Skills-and-Personas) — the skills and personas
 - [Stack Selection](Stack-Selection) — deterministic stack decision table
 

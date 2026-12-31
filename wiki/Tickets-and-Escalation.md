@@ -36,6 +36,6 @@ Set `planning.escalate = false` in `aak.toml` to build the plain ticket goals in
 
 ---
 
-[← Enforcement](Enforcement) · [Home](Home) · [Skills and Personas →](Skills-and-Personas)
+[← Enforcement](Enforcement) · [Home](Home) · [Parallel Execution →](Parallel-Execution)
 
 *AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

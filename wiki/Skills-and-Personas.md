@@ -89,6 +89,6 @@ This copies `skills/` and `personas/` to `~/.agents/` for your agent to read.
 
 ---
 
-[← Tickets and Escalation](Tickets-and-Escalation) · [Home](Home) · [Stack Selection →](Stack-Selection)
+[← Parallel Execution](Parallel-Execution) · [Home](Home) · [Stack Selection →](Stack-Selection)
 
 *AAK — Autonomous Agent Kit · MIT License · [Report an issue](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues)*

@@ -256,7 +256,7 @@ def compute_cache_key(mode):
     h.update(json.dumps({"mode": mode, "expect": EXPECT[mode]}).encode())
     # Hash relevant source files
     for path in ["aak/engine.py", "aak/gates.py", "aak/insight.py", "aak/decision.py", "aak/core.py",
-                 "aak/github.py", "aak/triage.py", "aak/cache.py"]:
+                 "aak/github.py", "aak/triage.py", "aak/cache.py", "aak/scheduler.py", "aak/validate.py"]:
         p = HERE / path
         if p.exists():
             h.update(p.read_bytes())
@@ -543,7 +543,59 @@ def test_scheduler_pure():
     if len(wave) < 2:
         ok = False; details.append(f"schedule_wave parallel: got {len(wave)} tickets, want >= 2")
 
+    # Edge cases: empty files, non-positive base timeout, missing id.
+    no_files = [{"id": "T-001", "files": [], "priority": "P2"}, {"id": "T-002", "files": [], "priority": "P2"}]
+    eg = scheduler.conflict_free_groups(no_files)
+    if len(eg) != 1 or len(eg[0]) != 2:
+        ok = False; details.append(f"conflict_free_groups empty-files: got {eg}, want one group of 2")
+    if scheduler.dynamic_timeout({"complexity": "L", "files": ["a.py"]}, 0) != 0:
+        ok = False; details.append("dynamic_timeout base=0: want 0, got a scaled value")
+    if scheduler.dynamic_timeout({"complexity": "L", "files": ["a.py"]}, -100) != -100:
+        ok = False; details.append("dynamic_timeout base<0: want unchanged, got a scaled value")
+    no_id = scheduler.ready_tickets([{"files": [], "depends": []}], set())
+    if len(no_id) != 1:
+        ok = False; details.append(f"ready_tickets missing id: got {len(no_id)}, want 1")
+
     return ok, "; ".join(details) if details else "all scheduler pure functions correct"
+
+
+def test_validate_pure():
+    """Test aak/validate.py pure functions. Returns (ok, details)."""
+    import sys as _sys
+    _sys.path.insert(0, str(HERE))
+    from aak import validate
+    details = []
+    ok = True
+
+    # detect_cycles: self-cycle and two-ticket cycle
+    self_cycle = [{"id": "T-001", "depends": ["T-001"], "files": [], "phase": 1}]
+    if not validate.detect_cycles(self_cycle):
+        ok = False; details.append("detect_cycles self-cycle: got none, want a cycle")
+    two_cycle = [{"id": "T-001", "depends": ["T-002"], "files": [], "phase": 1},
+                 {"id": "T-002", "depends": ["T-001"], "files": [], "phase": 1}]
+    if not validate.detect_cycles(two_cycle):
+        ok = False; details.append("detect_cycles two-cycle: got none, want a cycle")
+    acyclic = [{"id": "T-001", "depends": [], "files": [], "phase": 1},
+               {"id": "T-002", "depends": ["T-001"], "files": [], "phase": 1}]
+    if validate.detect_cycles(acyclic):
+        ok = False; details.append(f"detect_cycles acyclic: got {validate.detect_cycles(acyclic)}, want none")
+
+    # cross_phase_dependencies: a phase-1 ticket depending on a phase-2 ticket
+    cross = [{"id": "T-001", "depends": [], "files": [], "phase": 2},
+             {"id": "T-002", "depends": ["T-001"], "files": [], "phase": 1}]
+    if not validate.cross_phase_dependencies(cross):
+        ok = False; details.append("cross_phase_dependencies: got none, want a problem")
+    same_phase = [{"id": "T-001", "depends": [], "files": [], "phase": 1},
+                  {"id": "T-002", "depends": ["T-001"], "files": [], "phase": 1}]
+    if validate.cross_phase_dependencies(same_phase):
+        ok = False; details.append(f"cross_phase_dependencies same-phase: got {validate.cross_phase_dependencies(same_phase)}, want none")
+
+    # validate_plan: empty problem list for a sound plan
+    sound = [{"id": "T-001", "depends": [], "files": [], "phase": 1}]
+    if validate.validate_plan(sound):
+        ok = False; details.append(f"validate_plan sound: got {validate.validate_plan(sound)}, want none")
+
+    return ok, "; ".join(details) if details else "all validate pure functions correct"
 
 
 def load_cache():
@@ -629,6 +681,11 @@ def main():
     print(f"{'PASS' if sc_ok else 'FAIL'} scheduler-pure: {sc_details}")
     failed += not sc_ok
 
+    # Test validate pure functions (not a FAKE-agent scenario; runs directly)
+    va_ok, va_details = test_validate_pure()
+    print(f"{'PASS' if va_ok else 'FAIL'} validate-pure: {va_details}")
+    failed += not va_ok
+
     # Run scenarios in parallel
     with ThreadPoolExecutor(max_workers=args.parallel) as executor:
         futures = {executor.submit(run_scenario, mode, args.verbose): mode for mode in modes_to_run}
@@ -647,7 +704,7 @@ def main():
         cache.update(new_cache)
         save_cache(cache)
 
-    total = len(EXPECT) + 5  # +github-pure, +stack-pure, +cache-pure, +triage-pure, +scheduler-pure
+    total = len(EXPECT) + 6  # +github-pure, +stack-pure, +cache-pure, +triage-pure, +scheduler-pure, +validate-pure
     print(f"{total - failed}/{total} checks behaved as expected")
     return 1 if failed else 0
 
