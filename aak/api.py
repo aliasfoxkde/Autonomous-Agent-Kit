@@ -69,6 +69,59 @@ class APIHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self._send_json({"status": "ok"})
 
+        if path == "/api/climb/status":
+            from . import climb
+            root = engine.work_root
+            state = climb.load_state(root)
+            if state is None:
+                return self._send_json(
+                    {
+                        "baseline": 0.0,
+                        "current": 0.0,
+                        "best": 0.0,
+                        "iteration": 0,
+                        "stage": None,
+                        "plateau_count": 0,
+                        "moves": [],
+                    }
+                )
+            memory = climb.load_memory(root)
+            return self._send_json(
+                {
+                    "baseline": state.baseline,
+                    "current": state.current,
+                    "best": state.best,
+                    "iteration": state.iteration,
+                    "stage": state.stage,
+                    "plateau_count": state.plateau_count,
+                    "moves": memory[-10:],  # Last 10 moves.
+                }
+            )
+
+        if path == "/api/knowledge":
+            from . import knowledge
+            entries = knowledge.load_knowledge()
+            return self._send_json(
+                {
+                    "entries": [
+                        {
+                            "kind": e.kind,
+                            "category": e.category,
+                            "instruction": e.instruction,
+                            "evidence": e.evidence,
+                            "projects": e.projects,
+                            "occurrences": e.occurrences,
+                        }
+                        for e in entries
+                    ]
+                }
+            )
+
+        if path == "/api/knowledge/suggest":
+            from . import knowledge
+            suggestions = knowledge.suggest_engine_improvements()
+            return self._send_json({"suggestions": suggestions})
+
         self._send_error("not found", 404)
 
     def do_POST(self):
@@ -96,6 +149,17 @@ class APIHandler(BaseHTTPRequestHandler):
                 return self._send_error("ticket_id required")
             engine.mark_triage_complete(ticket_id, resolution)
             return self._send_json({"resolved": ticket_id})
+
+        if path == "/api/climb/start":
+            from . import climb
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length)) if length else {}
+            max_iterations = body.get("max_iterations", 10)
+            stage = body.get("stage")
+            dry_run = body.get("dry_run", False)
+            root = engine.work_root
+            result = climb.climb(root, max_iterations=max_iterations, stage=stage, dry_run=dry_run)
+            return self._send_json(result)
 
         self._send_error("not found", 404)
 
