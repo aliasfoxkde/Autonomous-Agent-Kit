@@ -357,6 +357,25 @@ def cmd_mcp(args):
     return 0
 
 
+def cmd_gc(args):
+    """Run dream-cycle garbage collection."""
+    from . import gc
+
+    base = pathlib.Path(args.path) if args.path else None
+    report = gc.reclaim(base=base, dry_run=args.dry_run, max_age_days=args.max_age_days)
+    print(f"scanned: {report['scanned']} directories")
+    print(f"deleted: {report['deleted']} directories")
+    print(f"bytes reclaimed: {report['bytes_reclaimed']:,}")
+    print(f"insights extracted: {report['insights_extracted']}")
+    print(f"skipped (protected): {report['skipped_protected']}")
+    print(f"skipped (fresh): {report['skipped_fresh']}")
+    if report["errors"]:
+        print(f"errors: {len(report['errors'])}")
+        for err in report["errors"][:5]:
+            print(f"  - {err}")
+    return 0
+
+
 def cmd_plan(root):
     """Print the build plan without building: phases, waves, timeouts, validation.
 
@@ -528,6 +547,14 @@ def main(argv=None):
     p_climb.add_argument(
         "--dry-run", action="store_true", help="audit and plan but do not execute moves"
     )
+    p_gc = sub.add_parser("gc", help="dream-cycle garbage collection: reclaim stale state")
+    p_gc.add_argument(
+        "--dry-run", action="store_true", help="report what would be deleted without deleting"
+    )
+    p_gc.add_argument(
+        "--max-age-days", type=float, default=7.0, help="minimum age in days for stale state (default: 7)"
+    )
+    p_gc.add_argument("--path", help="state home directory (default: $AAK_STATE_HOME or ~/.aak)")
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -552,6 +579,8 @@ def main(argv=None):
         return cmd_serve(args)
     if command == "mcp":
         return cmd_mcp(args)
+    if command == "gc":
+        return cmd_gc(args)
     if command == "feedback":
         root = pathlib.Path(
             args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
