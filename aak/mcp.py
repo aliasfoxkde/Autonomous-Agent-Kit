@@ -66,6 +66,33 @@ def handle_request(request, engine):
                             "properties": {"limit": {"type": "integer", "default": 100}},
                         },
                     },
+                    {
+                        "name": "climb_status",
+                        "description": "Get hill-climb status and memory",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    },
+                    {
+                        "name": "climb_start",
+                        "description": "Start a hill-climb session",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "max_iterations": {"type": "integer", "default": 10},
+                                "stage": {"type": "string"},
+                                "dry_run": {"type": "boolean", "default": False},
+                            },
+                        },
+                    },
+                    {
+                        "name": "knowledge",
+                        "description": "Get shared knowledge base entries",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    },
+                    {
+                        "name": "knowledge_suggest",
+                        "description": "Get suggested engine improvements",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    },
                 ]
             },
         }
@@ -151,6 +178,99 @@ def handle_request(request, engine):
                             "text": json.dumps(events, indent=2),
                         }
                     ]
+                },
+            }
+
+        if tool_name == "climb_status":
+            from . import climb
+            root = engine.work_root
+            state = climb.load_state(root)
+            if state is None:
+                state_data: dict = {
+                    "baseline": 0.0,
+                    "current": 0.0,
+                    "best": 0.0,
+                    "iteration": 0,
+                    "stage": None,
+                    "plateau_count": 0,
+                    "moves": [],
+                }
+            else:
+                memory = climb.load_memory(root)
+                state_data = {
+                    "baseline": state.baseline,
+                    "current": state.current,
+                    "best": state.best,
+                    "iteration": state.iteration,
+                    "stage": state.stage,
+                    "plateau_count": state.plateau_count,
+                    "moves": memory[-10:],
+                }
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(state_data, indent=2),
+                        }
+                    ]
+                },
+            }
+
+        if tool_name == "climb_start":
+            from . import climb
+            root = engine.work_root
+            max_iterations = arguments.get("max_iterations", 10)
+            stage = arguments.get("stage")
+            dry_run = arguments.get("dry_run", False)
+            result = climb.climb(root, max_iterations=max_iterations, stage=stage, dry_run=dry_run)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(result, indent=2)}]
+                },
+            }
+
+        if tool_name == "knowledge":
+            from . import knowledge
+            entries = knowledge.load_knowledge()
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                [
+                                    {
+                                        "kind": e.kind,
+                                        "category": e.category,
+                                        "instruction": e.instruction,
+                                        "evidence": e.evidence,
+                                        "projects": e.projects,
+                                        "occurrences": e.occurrences,
+                                    }
+                                    for e in entries
+                                ],
+                                indent=2,
+                            ),
+                        }
+                    ]
+                },
+            }
+
+        if tool_name == "knowledge_suggest":
+            from . import knowledge
+            suggestions = knowledge.suggest_engine_improvements()
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(suggestions, indent=2)}]
                 },
             }
 
