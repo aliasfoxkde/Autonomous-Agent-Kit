@@ -9,6 +9,7 @@ Interface: `npx -y sculta-3d eval --out model.glb --render preview.png`
 with the modeling script on stdin. Exit codes: 0=ok, 1=model error,
 2=script error, 3=environment error.
 """
+
 import pathlib
 import shutil
 import subprocess
@@ -19,15 +20,24 @@ def model3d_available() -> bool:
     return shutil.which("npx") is not None
 
 
-def _run_sculta(args: list[str], stdin_text: str | None = None,
-                timeout: int = 120) -> tuple[int, str, str] | None:
+def _run_sculta(
+    args: list[str], stdin_text: str | None = None, timeout: int = 120
+) -> tuple[int, str, str] | None:
     """Run sculta via npx. Returns (exit_code, stdout, stderr) or None if unavailable."""
     if not model3d_available():
         return None
-    cmd = ["npx", "-y", "sculta-3d"] + args
+    cmd = ["npx", "-y", "sculta-3d", *args]
     try:
-        r = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout, check=False)
+        r = subprocess.run(
+            cmd,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return 124, "", "TIMEOUT"
     except OSError as e:
@@ -35,8 +45,13 @@ def _run_sculta(args: list[str], stdin_text: str | None = None,
     return r.returncode, r.stdout, r.stderr
 
 
-def eval_script(script: str, out_path: pathlib.Path, render_path: pathlib.Path | None = None,
-                strict: bool = False, timeout: int = 120) -> dict | None:
+def eval_script(
+    script: str,
+    out_path: pathlib.Path,
+    render_path: pathlib.Path | None = None,
+    strict: bool = False,
+    timeout: int = 120,
+) -> dict | None:
     """Evaluate a sculta modeling script. Returns a result dict, or None if unavailable.
 
     Result dict keys: ok (bool), exit_code (int), stdout, stderr,
@@ -65,7 +80,9 @@ def eval_script(script: str, out_path: pathlib.Path, render_path: pathlib.Path |
 
 def render_preview(script: str, out_path: pathlib.Path, timeout: int = 120) -> str | None:
     """Render a sculta script to a preview PNG. Returns the PNG path, or None."""
-    result = eval_script(script, out_path.with_suffix(".glb"), render_path=out_path, timeout=timeout)
+    result = eval_script(
+        script, out_path.with_suffix(".glb"), render_path=out_path, timeout=timeout
+    )
     if result is None or not result["ok"]:
         return None
     return result["render_path"]

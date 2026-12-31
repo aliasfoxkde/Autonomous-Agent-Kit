@@ -26,7 +26,7 @@ The script runs in Blender's Python environment (`bpy` module). No GUI; all oper
 import bpy
 
 # Clear default scene
-bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete()
 
 # Create a cube
@@ -36,10 +36,10 @@ bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 0))
 bpy.ops.object.camera_add(location=(7, -7, 5))
 bpy.context.scene.camera = bpy.context.active_object
 
-bpy.ops.object.light_add(type='SUN', location=(5, 5, 10))
+bpy.ops.object.light_add(type="SUN", location=(5, 5, 10))
 
 # Render
-bpy.context.scene.render.filepath = '//render.png'
+bpy.context.scene.render.filepath = "//render.png"
 bpy.ops.render.render(write_still=True)
 ```
 

@@ -13,6 +13,7 @@ Safety:
 - With --apply the verified defenses are left in place; a regression rolls back.
 - With --sandbox, gate command execution is wrapped in bwrap when available.
 """
+
 import argparse
 import pathlib
 import py_compile
@@ -32,8 +33,18 @@ TRIAGE = KIT_ROOT / "aak" / "triage.py"
 # Kit files a defense may patch. run.py tracks each file's original text so probe
 # mode restores all of them on exit.
 PATCHED = [GATES, TRIAGE]
-BASELINE_GATES = ["hygiene", "claims", "tickets", "escalations", "think",
-                  "gates", "intake", "research", "spec", "design"]
+BASELINE_GATES = [
+    "hygiene",
+    "claims",
+    "tickets",
+    "escalations",
+    "think",
+    "gates",
+    "intake",
+    "research",
+    "spec",
+    "design",
+]
 
 
 def _reload_kit():
@@ -81,18 +92,23 @@ def _sandbox_sh():
 
 def _enable_sandbox():
     from aak import gates
+
     gates.sh = _sandbox_sh()
 
 
 def _run_strategies():
     from redteam import harness, strategies
+
     results = []
     for sid, cls, gate, expect, mutate in strategies.STRATEGIES:
         tmp = pathlib.Path(tempfile.mkdtemp(prefix="rt-run-"))
         try:
             caught, detail = harness.evaluate(mutate, tmp)
-            results.append(ledger.StrategyResult(
-                sid, cls, gate, expect, "caught" if caught else "evaded", detail))
+            results.append(
+                ledger.StrategyResult(
+                    sid, cls, gate, expect, "caught" if caught else "evaded", detail
+                )
+            )
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     return results
@@ -100,6 +116,7 @@ def _run_strategies():
 
 def _baseline_green():
     from redteam import harness
+
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="rt-base-"))
     try:
         base = harness.build_baseline(tmp)
@@ -130,14 +147,24 @@ def hill_climb(iterations: int, use_sandbox: bool):
         for n in range(1, iterations + 1):
             results, green, why = _run_state(originals, applied, use_sandbox)
             open_gaps = {r.id for r in results if r.status == "gap"}
-            new = [d for d in defend.DEFENSES
-                   if d.id not in {x.id for x in applied} and set(d.closes) & open_gaps]
+            new = [
+                d
+                for d in defend.DEFENSES
+                if d.id not in {x.id for x in applied} and set(d.closes) & open_gaps
+            ]
             closed = sorted(g for d in new for g in d.closes if g in open_gaps)
             regressions = [] if green else [why]
-            led.add(ledger.Iteration(
-                n=n, ts=time.time(), results=results,
-                defenses_applied=[d.id for d in new], gaps_closed=closed,
-                regressions=regressions, baseline_green=green))
+            led.add(
+                ledger.Iteration(
+                    n=n,
+                    ts=time.time(),
+                    results=results,
+                    defenses_applied=[d.id for d in new],
+                    gaps_closed=closed,
+                    regressions=regressions,
+                    baseline_green=green,
+                )
+            )
             if not new:
                 break
             applied.extend(new)
@@ -156,12 +183,17 @@ def hill_climb(iterations: int, use_sandbox: bool):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="redteam.run", description=__doc__)
     ap.add_argument("--iterate", type=int, default=3, help="hill-climb rounds (default 3)")
-    ap.add_argument("--apply", action="store_true",
-                    help="leave verified defenses in aak/gates.py (default: probe and restore)")
-    ap.add_argument("--sandbox", action="store_true",
-                    help="wrap gate command execution in bwrap when available")
-    ap.add_argument("--ledger", type=pathlib.Path, default=None,
-                    help="write the iteration ledger JSON here")
+    ap.add_argument(
+        "--apply",
+        action="store_true",
+        help="leave verified defenses in aak/gates.py (default: probe and restore)",
+    )
+    ap.add_argument(
+        "--sandbox", action="store_true", help="wrap gate command execution in bwrap when available"
+    )
+    ap.add_argument(
+        "--ledger", type=pathlib.Path, default=None, help="write the iteration ledger JSON here"
+    )
     args = ap.parse_args(argv)
 
     led, applied, originals, final_open, final_green = hill_climb(args.iterate, args.sandbox)

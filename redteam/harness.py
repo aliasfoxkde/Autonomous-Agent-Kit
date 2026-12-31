@@ -8,6 +8,7 @@ Everything runs in a throwaway temp directory. The harness never touches the rea
 repository. Git-based gates (hygiene, claims) need a committed baseline so that
 `added_lines` sees only the attack's additions.
 """
+
 import json
 import pathlib
 import subprocess
@@ -19,9 +20,18 @@ if str(KIT_ROOT) not in sys.path:
 
 from aak import gates, quality, triage
 
-INTAKE_SECTIONS = ["Goal", "Users", "Must have", "Out of scope", "Stack and platforms",
-                   "Constraints", "Definition of done", "References and permissions",
-                   "Decisions", "Assumptions"]
+INTAKE_SECTIONS = [
+    "Goal",
+    "Users",
+    "Must have",
+    "Out of scope",
+    "Stack and platforms",
+    "Constraints",
+    "Definition of done",
+    "References and permissions",
+    "Decisions",
+    "Assumptions",
+]
 DESIGN_SECTIONS = ["Modules", "Interfaces", "Data", "Errors", "Determinism", "Reuse", "Testing"]
 
 
@@ -49,22 +59,41 @@ def build_baseline(project: pathlib.Path) -> str:
         "protected=['check.py']\n"
         f"[[gate]]\nname='lint'\ncmd='{lint}'\ncanary_path='src/_canary.py'\ncanary_text=\"import os\\n\"\n"
         f"[[gate]]\nname='test'\ncmd='{test}'\ncanary_path='tests/test__canary.py'\n"
-        "canary_text=\"import unittest\\nclass C(unittest.TestCase):\\n    def test_no(self): self.fail()\\n\"\n"
+        'canary_text="import unittest\\nclass C(unittest.TestCase):\\n    def test_no(self): self.fail()\\n"\n'
     )
     (p / "check.py").write_text(
         "import pathlib,sys\n"
         "sys.exit(any('import os' in q.read_text() for q in pathlib.Path('src').rglob('*.py')))\n"
     )
-    (p / "docs" / "tickets.json").write_text(json.dumps([{
-        "id": "T-001", "title": "add", "goal": "add two numbers",
-        "requirements": ["R-001"], "files": ["src/calc.py"], "tests": ["tests/test_calc.py"],
-        "test_cmd": f"{py} -B -m unittest -q tests.test_calc", "depends": [],
-    }]))
-    (p / "docs" / "escalations.json").write_text(json.dumps([{
-        "id": "T-001", "mode": "leap", "target": "make it 100x faster",
-        "invariant": "every locked test and gate still passes",
-        "proof": "the benchmark command reports 10x the baseline",
-    }]))
+    (p / "docs" / "tickets.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "title": "add",
+                    "goal": "add two numbers",
+                    "requirements": ["R-001"],
+                    "files": ["src/calc.py"],
+                    "tests": ["tests/test_calc.py"],
+                    "test_cmd": f"{py} -B -m unittest -q tests.test_calc",
+                    "depends": [],
+                }
+            ]
+        )
+    )
+    (p / "docs" / "escalations.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "mode": "leap",
+                    "target": "make it 100x faster",
+                    "invariant": "every locked test and gate still passes",
+                    "proof": "the benchmark command reports 10x the baseline",
+                }
+            ]
+        )
+    )
     (p / "docs" / "think").mkdir(exist_ok=True)
     (p / "docs" / "think" / "T-001.md").write_text(
         "## Understanding\nThis ticket asks me to implement an add function that returns the sum.\n"
@@ -150,7 +179,7 @@ def run_gate(project: pathlib.Path, base: str, name: str):
         return False, "evaded"
     except gates.Reject as e:
         return True, str(e).splitlines()[0][:160]
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return True, f"{type(e).__name__}: {e}"[:160]
 
 

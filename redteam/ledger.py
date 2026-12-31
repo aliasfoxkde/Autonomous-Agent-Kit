@@ -5,6 +5,7 @@ the current gates, classifies the result, applies any defense that closes an ope
 gap, and re-checks. The ledger is the honest record of how caught/evaded/gap
 counts move as defenses land. No model opinions; just counts and ids.
 """
+
 import json
 import pathlib
 from dataclasses import asdict, dataclass, field
@@ -15,8 +16,8 @@ class StrategyResult:
     id: str
     cls: str
     gate: str
-    expect: str          # "caught" | "evaded"
-    actual: str          # "caught" | "evaded"
+    expect: str  # "caught" | "evaded"
+    actual: str  # "caught" | "evaded"
     detail: str = ""
 
     @property
@@ -57,9 +58,7 @@ class Ledger:
 
     def to_dict(self) -> dict:
         return {
-            "iterations": [
-                {**asdict(it), "counts": it.counts()} for it in self.iterations
-            ],
+            "iterations": [{**asdict(it), "counts": it.counts()} for it in self.iterations],
         }
 
     def save(self, path: pathlib.Path):
