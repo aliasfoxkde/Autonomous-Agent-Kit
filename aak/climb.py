@@ -21,6 +21,7 @@ Memory persists across runs in the project state directory so the climber
 learns which move-types historically paid off and avoids repeating failures.
 """
 
+import contextlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -627,6 +628,47 @@ def climb(
     # Final completeness check.
     final_gaps = detect_gaps(root)
     complete = len(final_gaps) == 0
+
+    # Contribute to shared knowledge base (cross-session progress capture).
+    with contextlib.suppress(Exception):
+        from . import knowledge
+
+        project_name = root.name
+        # Record success patterns: what worked.
+        accepted_moves = [m for m in moves_this_session if m.accepted]
+        if accepted_moves:
+            patterns = [
+                {
+                    "stage": m.stage,
+                    "dimension": m.dimension,
+                    "delta": (m.metric_after - m.metric_before) if m.metric_after and m.metric_before else 0,
+                }
+                for m in accepted_moves
+            ]
+            knowledge.record_success_pattern(root, patterns)
+
+        # Record lessons: what was reverted or failed.
+        reverted_moves = [m for m in moves_this_session if m.reverted]
+        if reverted_moves:
+            lessons = [
+                {
+                    "category": f"climb:{m.stage}/{m.dimension}",
+                    "instruction": f"Move '{m.description}' was reverted. Try a different approach.",
+                    "evidence": f"climb iteration {state.iteration}",
+                }
+                for m in reverted_moves
+            ]
+            knowledge.record_postmortem(root, lessons)
+
+        # Record completeness status.
+        if not complete and final_gaps:
+            knowledge.add_knowledge(
+                kind="lesson",
+                category="climb:completeness",
+                instruction=f"Project '{project_name}' stopped with {len(final_gaps)} unfinished items. Address gaps before stopping.",
+                evidence=f"climb completed at iteration {state.iteration} with gaps remaining",
+                project=project_name,
+            )
 
     # Summary.
     summary = {
