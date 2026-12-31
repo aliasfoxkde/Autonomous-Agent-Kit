@@ -45,8 +45,10 @@ jobs:
     image: aak-ci:1
     needs: [rust-accelerator]
     steps:
-      - name: Python unit tests (pytest)
-        run: python3 -m pytest tests/ test_feedback_loop.py -q
+      - name: Install pytest-xdist (parallel test runner)
+        run: pip install pytest-xdist
+      - name: Python unit tests (pytest, parallel)
+        run: python3 -m pytest tests/ test_feedback_loop.py -q -n 16
       - name: Selftest (28 checks)
         run: python3 selftest.py --parallel 8
       - name: Dogfood (kit source hygiene)
