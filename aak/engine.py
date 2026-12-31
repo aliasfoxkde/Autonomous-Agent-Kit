@@ -8,7 +8,18 @@ import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import cache, decision, gates, github, insight, quality, scheduler, triage, validate
+from . import (
+    cache,
+    decision,
+    gates,
+    github,
+    insight,
+    knowledge,
+    quality,
+    scheduler,
+    triage,
+    validate,
+)
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
 ALWAYS_PROTECTED = [
@@ -160,16 +171,33 @@ class Engine:
         self.save()
 
     def lessons(self):
-        """Deterministic lessons from past runs, injected into every prompt. Empty on a fresh state."""
+        """Deterministic lessons from past runs, injected into every prompt. Empty on a fresh state.
+
+        Includes both project-local lessons and shared cross-project lessons
+        from the knowledge base (filtered by relevance).
+        """
         path = self.home / "lessons.jsonl"
-        if not path.exists():
-            return []
         out = []
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                out.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        # Add shared cross-project lessons (high relevance only).
+        try:
+            shared = knowledge.get_lessons_for_project(self.project)
+            out.extend(
+                {
+                    "category": entry.category,
+                    "instruction": entry.instruction,
+                    "evidence": f"[shared] {entry.evidence} (seen in {len(entry.projects)} projects)",
+                }
+                for entry in shared
+            )
+        except Exception as e:
+            # Knowledge base is optional; don't fail if unavailable.
+            self.log(f"knowledge base unavailable: {e}")
         return out
 
     def success_patterns(self):
@@ -299,14 +327,20 @@ class Engine:
             )
         # Log audit: extract knowledge from verbose logs, then clear them.
         log_path = self.home / "aak.log"
-        knowledge, _log_text = insight.extract_knowledge_from_log(log_path)
-        if knowledge:
+        log_knowledge, _log_text = insight.extract_knowledge_from_log(log_path)
+        if log_knowledge:
             knowledge_path = self.home / "knowledge.jsonl"
             knowledge_path.write_text(
-                "\n".join(json.dumps(k) for k in knowledge) + "\n", encoding="utf-8"
+                "\n".join(json.dumps(k) for k in log_knowledge) + "\n", encoding="utf-8"
             )
             # Clear the log after extraction (logs are verbose, temporary, wasteful).
             log_path.write_text("", encoding="utf-8")
+        # Record lessons and patterns to the shared knowledge base for cross-project learning.
+        if lessons:
+            knowledge.record_postmortem(self.project, lessons)
+        if patterns:
+            knowledge.record_success_pattern(self.project, patterns)
+
         self.event(
             "postmortem",
             lessons=len(lessons),
@@ -314,7 +348,7 @@ class Engine:
             top_category=analysis["top_category"],
             total_rejections=analysis["total_rejections"],
             hollow_apology=hollow,
-            knowledge_patterns=len(knowledge),
+            knowledge_patterns=len(log_knowledge),
         )
         return analysis
 

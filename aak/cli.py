@@ -193,16 +193,22 @@ def cmd_init(args):
 
 def cmd_install(args):
     kit = kit_root()
-    skills_dir = (
-        pathlib.Path(args.skills_dir).expanduser()
-        if args.skills_dir
-        else pathlib.Path.home() / ".agents" / "skills"
-    )
-    personas_dir = (
-        pathlib.Path(args.personas_dir).expanduser()
-        if args.personas_dir
-        else pathlib.Path.home() / ".agents" / "personas"
-    )
+    scope = getattr(args, "scope", "global")
+    if scope == "global":
+        skills_dir = (
+            pathlib.Path(args.skills_dir).expanduser()
+            if args.skills_dir
+            else pathlib.Path.home() / ".agents" / "skills"
+        )
+        personas_dir = (
+            pathlib.Path(args.personas_dir).expanduser()
+            if args.personas_dir
+            else pathlib.Path.home() / ".agents" / "personas"
+        )
+    else:  # project
+        project_root = pathlib.Path(args.path).resolve() if hasattr(args, "path") and args.path else pathlib.Path.cwd()
+        skills_dir = project_root / ".aak" / "skills"
+        personas_dir = project_root / ".aak" / "personas"
     for name in ("skills", "personas"):
         src = kit / name
         dst = skills_dir if name == "skills" else personas_dir
@@ -211,7 +217,7 @@ def cmd_install(args):
             continue
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src, dst, dirs_exist_ok=True)
-        print(f"installed {name} -> {dst}")
+        print(f"installed {name} -> {dst} ({scope})")
     return 0
 
 
@@ -223,6 +229,26 @@ def cmd_gates(args):
     gates.run_gates(root, config)
     gates.canaries(root, config)
     print("gates: PASS")
+    return 0
+
+
+def cmd_climb(args):
+    from . import climb
+
+    root = pathlib.Path(args.path or ".").resolve()
+    result = climb.climb(
+        root,
+        max_iterations=args.max_iters,
+        stage=args.stage,
+        dry_run=args.dry_run,
+    )
+    print(f"climb: baseline={result['baseline']:.3f} current={result['current']:.3f} best={result['best']:.3f}")
+    print(f"iterations: {result['iterations']} moves: {result['summary']['moves']} accepted: {result['summary']['accepted']} reverted: {result['summary']['reverted']}")
+    if result["moves"]:
+        print("\nrecent moves:")
+        for move in result["moves"][-5:]:
+            status = "accepted" if move["accepted"] else "reverted" if move["reverted"] else "pending"
+            print(f"  [{move['stage']}] {move['dimension']}: {status} ({move['metric_before']:.3f} -> {move['metric_after']:.3f})")
     return 0
 
 
@@ -436,6 +462,13 @@ def main(argv=None):
     p_doc = sub.add_parser("doctor", help="list tools on this machine into docs/tools.md")
     p_doc.add_argument("--path", help="project directory (default: cwd)")
     p_inst = sub.add_parser("install", help="install skills and personas for your agent")
+    p_inst.add_argument(
+        "--scope",
+        choices=["global", "project"],
+        default="global",
+        help="install scope: global (~/.agents/) or project (.aak/ in project dir)",
+    )
+    p_inst.add_argument("--path", help="project directory for project scope (default: cwd)")
     p_inst.add_argument("--skills-dir")
     p_inst.add_argument("--personas-dir")
     p_gates = sub.add_parser("gates", help="run the project's gates and canaries once")
@@ -475,6 +508,21 @@ def main(argv=None):
     p_serve.add_argument("--port", type=int, default=8765, help="bind port (default: 8765)")
     p_mcp = sub.add_parser("mcp", help="start MCP server (JSON-RPC over stdin/stdout)")
     p_mcp.add_argument("--path", help="project directory (default: cwd)")
+    p_climb = sub.add_parser(
+        "climb", help="hill-climb: iteratively improve codebase quality with memory"
+    )
+    p_climb.add_argument("--path", help="project directory (default: cwd)")
+    p_climb.add_argument(
+        "--stage",
+        choices=["fix", "refactor", "gap", "novel"],
+        help="force a specific stage (default: auto-escalate)",
+    )
+    p_climb.add_argument(
+        "--max-iters", type=int, default=10, help="maximum climb iterations (default: 10)"
+    )
+    p_climb.add_argument(
+        "--dry-run", action="store_true", help="audit and plan but do not execute moves"
+    )
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -489,6 +537,8 @@ def main(argv=None):
         return cmd_install(args)
     if command == "gates":
         return cmd_gates(args)
+    if command == "climb":
+        return cmd_climb(args)
     if command == "github":
         return cmd_github(args)
     if command == "tools":

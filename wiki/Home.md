@@ -24,6 +24,7 @@ Start with the [README](https://github.com/aliasfoxkde/Autonomous-Agent-Kit#read
 ## Going deeper
 
 - [Learning System](Learning-System) — lessons, patterns, domain detection, loop protection
+- [Hill-Climb and Knowledge Base](Hill-Climb-and-Knowledge-Base) — iterative improvement, cross-project learning, automatic self-improvement
 - [Feedback Loop](Feedback-Loop) — audit feedback improves project and system
 - [Red Team Harness](Red-Team-Harness) — adversarial attacks on the gates
 - [Optional Tools](Optional-Tools) — REA, Aegis, OpenCodifier, Amortyx, sandbox tooling
