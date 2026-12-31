@@ -94,7 +94,7 @@ class APIHandler(BaseHTTPRequestHandler):
                     "iteration": state.iteration,
                     "stage": state.stage,
                     "plateau_count": state.plateau_count,
-                    "moves": memory[-10:],  # Last 10 moves.
+                    "moves": [m.to_dict() for m in memory[-10:]],  # Last 10 moves.
                 }
             )
 
