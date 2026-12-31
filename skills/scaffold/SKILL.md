@@ -21,6 +21,17 @@ canary_text = "import os\n"             # a defect this gate MUST reject
 
 Add every gate the stack supports: `format`, `lint`, `types`, `test`, `build`, `e2e` (drive the real program), `duplicates` (for example `npx jscpd`), `secrets`, `audit` of dependencies. Commands run from the project root and must not modify files (use format *check* mode). The test command must succeed with only a smoke test and fail on a failing canary test. CI, if the intake asks for it, runs these same commands.
 
+The `audit` gate checks dependencies for known vulnerabilities. Use the stack's native tool:
+
+| stack | audit command | canary |
+|---|---|---|
+| Python | `pip-audit -r requirements.txt` or `pip-audit` | plant a requirement with a known CVE |
+| TypeScript | `npm audit --audit-level=high` | plant a package with a known advisory |
+| Rust | `cargo audit` | plant a crate with a known advisory |
+| Go | `govulncheck ./...` | plant a module with a known vulnerability |
+
+If the stack has no native audit tool, skip the gate — do not invent one. The canary must prove the gate can fail: plant a dependency with a known vulnerability and verify the audit command rejects it.
+
 Starting points (check the current docs; the canary decides whether a gate is real):
 
 | stack | lint / format / types | test |

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autonomous-agent-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "AAK: a build harness that drives a local coding model through a gated build of one application"
 readme = "README.md"
 license = { file = "LICENSE" }

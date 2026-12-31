@@ -3,159 +3,293 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Autonomous Agent Kit</title>
+    <title>Autonomous Agent Kit — Build apps with local AI, autonomously</title>
+    <meta name="description" content="AAK is a build harness for local coding models. Describe an app; the model builds it autonomously with deterministic gates, learning, and parallel execution.">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             line-height: 1.6;
-            color: #333;
+            color: #1a1a2e;
+            background: #0f0f1a;
+        }
+        .container { max-width: 1100px; margin: 0 auto; padding: 0 1.5rem; }
+        
+        /* Hero */
+        .hero {
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-        }
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 2rem;
-        }
-        header {
-            text-align: center;
-            padding: 4rem 0;
             color: white;
+            padding: 5rem 0 4rem;
+            text-align: center;
         }
-        h1 {
-            font-size: 3rem;
-            margin-bottom: 1rem;
-            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
-        }
-        .tagline {
-            font-size: 1.5rem;
-            opacity: 0.9;
-            margin-bottom: 2rem;
-        }
+        .hero h1 { font-size: 3.2rem; margin-bottom: 1rem; letter-spacing: -0.02em; }
+        .hero .tagline { font-size: 1.4rem; opacity: 0.95; max-width: 700px; margin: 0 auto 2rem; }
+        .hero .cta-group { margin-top: 2rem; }
         .cta {
             display: inline-block;
-            padding: 1rem 2rem;
-            background: white;
-            color: #667eea;
-            text-decoration: none;
+            padding: 0.9rem 2rem;
             border-radius: 8px;
-            font-weight: bold;
-            transition: transform 0.2s;
-            margin: 0.5rem;
+            font-weight: 600;
+            text-decoration: none;
+            transition: transform 0.15s, box-shadow 0.15s;
+            margin: 0.4rem;
         }
-        .cta:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+        .cta-primary { background: white; color: #667eea; }
+        .cta-secondary { background: rgba(255,255,255,0.15); color: white; border: 1px solid rgba(255,255,255,0.3); }
+        .cta:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
+        
+        /* Proof bar */
+        .proof {
+            background: #16162a;
+            padding: 1.5rem 0;
+            border-bottom: 1px solid #2a2a4a;
         }
-        .features {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 2rem;
-            margin: 4rem 0;
-        }
+        .proof .container { display: flex; justify-content: center; gap: 3rem; flex-wrap: wrap; }
+        .proof-item { text-align: center; }
+        .proof-item .num { font-size: 1.8rem; font-weight: 700; color: #667eea; }
+        .proof-item .label { font-size: 0.85rem; color: #8888aa; text-transform: uppercase; letter-spacing: 0.05em; }
+        
+        /* Sections */
+        section { padding: 4rem 0; }
+        section h2 { font-size: 2rem; margin-bottom: 0.5rem; color: #fff; }
+        section .subtitle { color: #8888aa; margin-bottom: 2.5rem; font-size: 1.1rem; }
+        
+        /* Feature grid */
+        .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem; }
         .feature {
-            background: white;
-            padding: 2rem;
+            background: #1a1a2e;
+            border: 1px solid #2a2a4a;
+            padding: 1.8rem;
             border-radius: 12px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: border-color 0.2s, transform 0.2s;
         }
-        .feature h3 {
-            color: #667eea;
-            margin-bottom: 1rem;
-        }
+        .feature:hover { border-color: #667eea; transform: translateY(-3px); }
+        .feature h3 { color: #fff; margin-bottom: 0.6rem; font-size: 1.15rem; }
+        .feature p { color: #aaaacc; font-size: 0.95rem; }
+        .feature .icon { font-size: 1.6rem; margin-bottom: 0.8rem; display: block; }
+        
+        /* Code blocks */
         .code-block {
-            background: #1e1e1e;
+            background: #1a1a2e;
+            border: 1px solid #2a2a4a;
             color: #d4d4d4;
             padding: 1.5rem;
             border-radius: 8px;
             overflow-x: auto;
-            margin: 1rem 0;
-            font-family: 'Courier New', monospace;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 0.9rem;
+            line-height: 1.7;
         }
-        footer {
-            text-align: center;
+        .code-block .comment { color: #6a9955; }
+        .code-block .cmd { color: #dcdcaa; }
+        .code-block .flag { color: #9cdcfe; }
+        
+        /* Flow */
+        .flow {
+            background: #1a1a2e;
+            border: 1px solid #2a2a4a;
+            border-radius: 12px;
             padding: 2rem;
-            color: white;
-            opacity: 0.8;
+            margin: 2rem 0;
         }
-        a { color: #667eea; }
-        a:hover { text-decoration: underline; }
+        .flow-steps { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+        .flow-step {
+            background: #2a2a4a;
+            color: #ccccee;
+            padding: 0.4rem 0.9rem;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            font-family: monospace;
+        }
+        .flow-step.gate { background: #2d4a2d; color: #8f8; }
+        .flow-arrow { color: #667eea; font-weight: bold; }
+        
+        /* Comparison */
+        .comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; margin: 2rem 0; }
+        .comparison-col { background: #1a1a2e; border: 1px solid #2a2a4a; border-radius: 12px; padding: 1.8rem; }
+        .comparison-col h3 { margin-bottom: 1rem; }
+        .comparison-col.bad h3 { color: #ff6b6b; }
+        .comparison-col.good h3 { color: #51cf66; }
+        .comparison-col ul { list-style: none; }
+        .comparison-col li { padding: 0.4rem 0; color: #aaaacc; font-size: 0.95rem; }
+        .comparison-col li::before { margin-right: 0.5rem; }
+        .comparison-col.bad li::before { content: "✗"; color: #ff6b6b; }
+        .comparison-col.good li::before { content: "✓"; color: #51cf66; }
+        
+        /* Footer */
+        footer {
+            background: #16162a;
+            border-top: 1px solid #2a2a4a;
+            padding: 3rem 0;
+            text-align: center;
+            color: #8888aa;
+        }
+        footer a { color: #667eea; text-decoration: none; }
+        footer a:hover { text-decoration: underline; }
+        footer .links { margin-top: 1rem; }
+        footer .links a { margin: 0 1rem; }
+        
+        @media (max-width: 768px) {
+            .hero h1 { font-size: 2.2rem; }
+            .comparison { grid-template-columns: 1fr; }
+            .proof .container { gap: 1.5rem; }
+        }
     </style>
 </head>
 <body>
-    <div class="container">
-        <header>
+    <div class="hero">
+        <div class="container">
             <h1>🤖 Autonomous Agent Kit</h1>
-            <p class="tagline">A build harness for local coding models</p>
-            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit" class="cta">View on GitHub</a>
-            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki" class="cta">Documentation</a>
-        </header>
-
-        <div class="features">
-            <div class="feature">
-                <h3>🤖 Autonomous by Default</h3>
-                <p>No human in the loop. The system works end-to-end; you review the finished work and give feedback afterwards. Interview mode is opt-in.</p>
-            </div>
-            <div class="feature">
-                <h3>🔁 Feedback Loop</h3>
-                <p>Audit feedback improves both the project and the system itself. Lessons, reflections, and validated system refinements accumulate over time.</p>
-            </div>
-            <div class="feature">
-                <h3>🎯 Deterministic Gates</h3>
-                <p>No model opinions in checks. Every step must pass deterministic gates: hygiene, claims, scope, protected files, and canaries that prove gates can fail.</p>
-            </div>
-            <div class="feature">
-                <h3>🔄 Learning System</h3>
-                <p>Learns from every run. Post-mortem lessons, triage-driven improvement, success patterns, domain detection, and loop/spiral protection. All deterministic: observed events and fixed responses.</p>
-            </div>
-            <div class="feature">
-                <h3>🛡️ Red Team Harness</h3>
-                <p>Adversarial system that attacks its own gates to find evasions. 31 attack strategies, 9 defenses, hill-climbing to close gaps.</p>
-            </div>
-            <div class="feature">
-                <h3>🐳 Docker Ready</h3>
-                <p>Multi-stage Docker build with Python 3.11, git, ripgrep, and Rust accelerator. Run in containers or VMs for isolation.</p>
-            </div>
-            <div class="feature">
-                <h3>🔌 API & MCP</h3>
-                <p>HTTP API for remote control. MCP server for integration with AI tools. JSON-RPC 2.0 over stdin/stdout.</p>
-            </div>
-            <div class="feature">
-                <h3>📚 Skills & Personas</h3>
-                <p>Markdown-based skills guide the agent through tasks. Personas inject domain-specific guidance (backend, frontend, data, security, python, rust, web).</p>
-            </div>
-        </div>
-
-        <div class="feature">
-            <h3>🚀 Quick Start</h3>
-            <div class="code-block">
-git clone https://github.com/aliasfoxkde/Autonomous-Agent-Kit.git<br>
-cd Autonomous-Agent-Kit<br>
-pip install -e .<br>
-aak init myapp --github<br>
-cd myapp<br>
-aak run
-            </div>
-        </div>
-
-        <div class="feature">
-            <h3>📖 Build Flow</h3>
-            <div class="code-block">
-grill (autonomous) → research → spec → design → scaffold → tickets → escalate<br>
-→ per ticket: think → failing tests → implement → gates → review → commit<br>
-→ audit → reflect → postmortem → REPORT.md
+            <p class="tagline">Describe an application. A local coding model builds it — autonomously, with deterministic gates that undo any step that fails.</p>
+            <div class="cta-group">
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit" class="cta cta-primary">View on GitHub</a>
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki" class="cta cta-secondary">Documentation</a>
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Installation" class="cta cta-secondary">Quick Start</a>
             </div>
         </div>
     </div>
 
+    <div class="proof">
+        <div class="container">
+            <div class="proof-item"><div class="num">30</div><div class="label">Skills</div></div>
+            <div class="proof-item"><div class="num">7</div><div class="label">Personas</div></div>
+            <div class="proof-item"><div class="num">31</div><div class="label">Red-team attacks</div></div>
+            <div class="proof-item"><div class="num">25</div><div class="label">Selftest scenarios</div></div>
+            <div class="proof-item"><div class="num">0</div><div class="label">Model opinions in checks</div></div>
+        </div>
+    </div>
+
+    <section>
+        <div class="container">
+            <h2>Why AAK?</h2>
+            <p class="subtitle">Most AI coding tools ask the model to police itself. AAK doesn't.</p>
+            <div class="comparison">
+                <div class="comparison-col bad">
+                    <h3>Typical AI coding setup</h3>
+                    <ul>
+                        <li>Model writes code and claims it works</li>
+                        <li>"Tests pass" means the model said so</li>
+                        <li>No rollback when things go wrong</li>
+                        <li>Same session accumulates context and errors</li>
+                        <li>Human reviews every step or trusts blindly</li>
+                    </ul>
+                </div>
+                <div class="comparison-col good">
+                    <h3>With AAK</h3>
+                    <ul>
+                        <li>Deterministic gates verify every step in code</li>
+                        <li>Canaries prove gates can actually fail</li>
+                        <li>Git worktree: failed steps are undone automatically</li>
+                        <li>Fresh session per step; no context accumulation</li>
+                        <li>Human reviews the finished work, gives feedback after</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section style="background: #12122a;">
+        <div class="container">
+            <h2>What you get</h2>
+            <p class="subtitle">Every feature is deterministic code. No model opinions in checks.</p>
+            <div class="features">
+                <div class="feature">
+                    <span class="icon">🎯</span>
+                    <h3>Deterministic Gates</h3>
+                    <p>Hygiene, claims, scope, protected files, and canaries. Every step must pass checks written in code — not model self-assessment.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">🔄</span>
+                    <h3>Learning System</h3>
+                    <p>Post-mortem lessons, triage-driven improvement, success patterns, loop/spiral protection. The system improves from its own observed failures.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">⚡</span>
+                    <h3>Parallel Execution</h3>
+                    <p>Dependency-aware scheduling. Non-conflicting tickets build concurrently in isolated worktrees. Dynamic timeouts, conflict detection.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">🛡️</span>
+                    <h3>Red Team Harness</h3>
+                    <p>An adversarial system that attacks its own gates to find evasions. 31 attack strategies, 9 defenses, hill-climbing to close gaps.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">📦</span>
+                    <h3>Engine-Level Caching</h3>
+                    <p>Aegis scans and OpenCodifier decisions cached by content digest. Unchanged files skip re-scanning. Cache hits/misses reported.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">🔁</span>
+                    <h3>Feedback Loop</h3>
+                    <p>Audit feedback improves both the project and the system itself. Lessons, reflections, and validated refinements accumulate over time.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">🐳</span>
+                    <h3>Docker Ready</h3>
+                    <p>Multi-stage build with Python 3.11, git, ripgrep, and Rust accelerator. Run in containers or VMs for isolation.</p>
+                </div>
+                <div class="feature">
+                    <span class="icon">🔌</span>
+                    <h3>API & MCP</h3>
+                    <p>HTTP API for remote control. MCP server for integration with AI tools. JSON-RPC 2.0 over stdin/stdout.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section>
+        <div class="container">
+            <h2>How it works</h2>
+            <p class="subtitle">One fresh session per step. A Python driver decides what happens next.</p>
+            <div class="flow">
+                <div class="flow-steps">
+                    <span class="flow-step">grill</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">research</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">spec</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">design</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">scaffold</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">tickets</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">escalate</span><span class="flow-arrow">→</span>
+                    <span class="flow-step gate">per-ticket gates</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">audit</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">reflect</span><span class="flow-arrow">→</span>
+                    <span class="flow-step">postmortem</span><span class="flow-arrow">→</span>
+                    <span class="flow-step gate">REPORT.md</span>
+                </div>
+            </div>
+            <p style="color: #8888aa; margin-top: 1rem;">Per ticket: think → failing tests → implement → gates → review → commit. The build runs in a git worktree; your checkout stays at its last good state.</p>
+        </div>
+    </section>
+
+    <section style="background: #12122a;">
+        <div class="container">
+            <h2>Quick start</h2>
+            <p class="subtitle">Three commands to your first autonomous build.</p>
+            <div class="code-block">
+<span class="comment"># 1. Install</span><br>
+<span class="cmd">git clone</span> https://github.com/aliasfoxkde/Autonomous-Agent-Kit.git<br>
+<span class="cmd">cd</span> Autonomous-Agent-Kit && <span class="cmd">pip install</span> <span class="flag">-e</span> .<br>
+<br>
+<span class="comment"># 2. Scaffold a project</span><br>
+<span class="cmd">aak init</span> myapp <span class="flag">--github</span><br>
+<span class="cmd">cd</span> myapp<br>
+<br>
+<span class="comment"># 3. Edit [agent] in aak.toml, write docs/idea.md, then:</span><br>
+<span class="cmd">aak run</span>
+            </div>
+        </div>
+    </section>
+
     <footer>
-        <p>AAK is open source and available under the MIT License.</p>
-        <p>
-            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit">GitHub</a> ·
-            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki">Wiki</a> ·
-            <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues">Issues</a>
-        </p>
+        <div class="container">
+            <p>AAK is open source and available under the MIT License.</p>
+            <div class="links">
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit">GitHub</a>
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki">Wiki</a>
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/issues">Issues</a>
+                <a href="https://github.com/aliasfoxkde/Autonomous-Agent-Kit/releases">Releases</a>
+            </div>
+        </div>
     </footer>
 </body>
 </html>
