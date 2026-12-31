@@ -67,10 +67,28 @@ aak doctor [--path DIR]
 
 ### install
 
-Install `skills/` and `personas/` into `~/.agents/` for your agent.
+Install `skills/` and `personas/` for your agent.
 
 ```bash
-aak install [--skills-dir DIR] [--personas-dir DIR]
+aak install [--scope global|project] [--path DIR] [--skills-dir DIR] [--personas-dir DIR]
+```
+
+Options:
+- `--scope`: install scope — `global` (default, installs to `~/.agents/`) or `project` (installs to `.aak/` in project dir)
+- `--path`: project directory for project scope (default: cwd)
+- `--skills-dir`: custom skills directory (overrides scope)
+- `--personas-dir`: custom personas directory (overrides scope)
+
+Examples:
+```bash
+# Global install (default): ~/.agents/skills and ~/.agents/personas
+aak install
+
+# Project install: .aak/skills and .aak/personas in the project
+aak install --scope project --path /path/to/project
+
+# Custom directories
+aak install --skills-dir /custom/skills --personas-dir /custom/personas
 ```
 
 ### gates
@@ -95,6 +113,34 @@ Analyze run events and feedback; write `docs/reflections.jsonl`.
 
 ```bash
 aak reflect [--path DIR]
+```
+
+### climb
+
+Hill-climb: iteratively improve codebase quality with memory and escalating agency.
+
+```bash
+aak climb [--path DIR] [--stage fix|refactor|gap|novel] [--max-iters N] [--dry-run]
+```
+
+Options:
+- `--path`: project directory (default: cwd)
+- `--stage`: force a specific stage — `fix` (deterministic repairs), `refactor` (structural improvements), `gap` (missing features/docs/tests), `novel` (agent-originated solutions). Default: auto-escalate based on quality scores.
+- `--max-iters`: maximum climb iterations (default: 10)
+- `--dry-run`: audit and plan but do not execute moves
+
+The climber measures quality across dimensions (tests, lint, types, security, docs), picks the weakest dimension, plans a move, executes it, and accepts or reverts based on measurable improvement. Memory persists across runs in `~/.aak/<project>-<hash>/climb-memory.jsonl`.
+
+Examples:
+```bash
+# Auto-escalate through stages
+aak climb
+
+# Force fix stage only
+aak climb --stage fix
+
+# Dry run: see what would be done
+aak climb --dry-run --max-iters 5
 ```
 
 ## API and MCP

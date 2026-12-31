@@ -106,6 +106,69 @@ curl -X POST http://localhost:8765/api/triage/resolve \
   -d '{"ticket_id": "T-003", "resolution": "split ticket"}'
 ```
 
+#### GET /api/climb/status
+
+Returns hill-climb status and memory:
+```json
+{
+  "baseline": 0.75,
+  "current": 0.82,
+  "best": 0.85,
+  "iteration": 3,
+  "stage": "fix",
+  "plateau_count": 0,
+  "moves": [
+    {
+      "stage": "fix",
+      "dimension": "tests",
+      "description": "Fix failing tests...",
+      "metric_before": 0.75,
+      "metric_after": 0.82,
+      "accepted": true,
+      "reverted": false
+    }
+  ]
+}
+```
+
+#### POST /api/climb/start
+
+Start a hill-climb session:
+```bash
+curl -X POST http://localhost:8765/api/climb/start \
+  -H "Content-Type: application/json" \
+  -d '{"max_iterations": 10, "stage": "fix", "dry_run": false}'
+```
+
+#### GET /api/knowledge
+
+Returns shared knowledge base entries:
+```json
+{
+  "entries": [
+    {
+      "kind": "lesson",
+      "category": "test-fail",
+      "instruction": "Write tests that fail before implementation.",
+      "evidence": "14 rejections across 3 projects",
+      "projects": ["ProjectA", "ProjectB", "ProjectC"],
+      "occurrences": 14
+    }
+  ]
+}
+```
+
+#### GET /api/knowledge/suggest
+
+Returns suggested engine improvements:
+```json
+{
+  "suggestions": [
+    "Category 'test-fail' appears in 5 projects (12 total occurrences). Consider improving the engine to prevent this failure mode."
+  ]
+}
+```
+
 ## MCP Server
 
 The kit exposes operations as MCP (Model Context Protocol) tools.
@@ -153,6 +216,34 @@ Get pending triage queue:
 Get recent events:
 ```json
 {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "events", "arguments": {"limit": 50}}}
+```
+
+#### climb_status
+
+Get hill-climb status:
+```json
+{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "climb_status"}}
+```
+
+#### climb_start
+
+Start a hill-climb session:
+```json
+{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "climb_start", "arguments": {"max_iterations": 10, "stage": "fix"}}}
+```
+
+#### knowledge
+
+Get shared knowledge base entries:
+```json
+{"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "knowledge"}}
+```
+
+#### knowledge_suggest
+
+Get suggested engine improvements:
+```json
+{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "knowledge_suggest"}}
 ```
 
 ### Example session
