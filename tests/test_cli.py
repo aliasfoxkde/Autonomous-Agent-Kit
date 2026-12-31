@@ -492,3 +492,39 @@ def test_main_run_full(git_project, monkeypatch):
     monkeypatch.setattr(Engine, "commit", lambda self, msg: None)
     assert cli.main(["run"]) == 0
 
+
+
+def test_cmd_climb_dry_run_pending_move(git_project, monkeypatch, capsys):
+    """cmd_climb handles dry-run moves with metric_after=None without crashing."""
+    from aak import cli
+
+    _write(git_project, "aak.toml", '[agent]\ncmd = ["echo"]\n')
+    _write(git_project, "docs/idea.md", "# Idea\nBuild something.\n")
+    monkeypatch.chdir(git_project)
+
+    # Mock climb.climb to return a dry-run result with pending moves.
+    def mock_climb(root, max_iterations=3, stage=None, dry_run=False):
+        return {
+            "baseline": 0.5,
+            "current": 0.5,
+            "best": 0.5,
+            "iterations": 1,
+            "summary": {"moves": 1, "accepted": 0, "reverted": 0},
+            "moves": [
+                {
+                    "stage": "gap",
+                    "dimension": "docs",
+                    "accepted": False,
+                    "reverted": False,
+                    "metric_before": 0.5,
+                    "metric_after": None,  # Dry-run move has no metric_after.
+                }
+            ],
+        }
+
+    monkeypatch.setattr("aak.climb.climb", mock_climb)
+    assert cli.main(["climb", "--dry-run"]) == 0
+    captured = capsys.readouterr()
+    # Should print the move without crashing on None metric_after.
+    assert "pending" in captured.out
+    assert "gap" in captured.out

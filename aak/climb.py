@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from . import gates
+from . import gates, languages
 from .core import sh, state_dir
 
 
@@ -101,6 +101,34 @@ class ClimbState:
         )
 
 
+def _score_tests(profile, code: int | None, out: str) -> float:
+    """Score the test dimension from a toolchain test run."""
+    if code is None:
+        # No test command for this language: neutral.
+        return 0.5
+    if code == 0:
+        return 1.0
+    # Parse "X passed, Y failed" (pytest-style) or "N passed" (generic).
+    import re
+
+    m = re.search(r"(\d+) passed", out)
+    passed = int(m.group(1)) if m else 0
+    m = re.search(r"(\d+) failed", out)
+    failed = int(m.group(1)) if m else 0
+    total = passed + failed
+    if total > 0:
+        return passed / total
+    # Failure with no parseable counts: treat as 0.
+    return 0.0
+
+
+def _score_binary(code: int | None) -> float:
+    """Score a pass/fail dimension (lint, types). None = neutral."""
+    if code is None:
+        return 0.5
+    return 1.0 if code == 0 else 0.0
+
+
 def measure_quality(root: Path) -> dict:
     """Measure current quality across dimensions. Returns a score dict.
 
@@ -112,32 +140,21 @@ def measure_quality(root: Path) -> dict:
     - documentation coverage (weight 0.1)
 
     Each component is 0.0-1.0. The total is 0.0-1.0.
+
+    Test/lint/type commands come from the detected language toolchain
+    (see aak.languages): Rust uses cargo, Node uses npm/npx, Go uses go,
+    Python uses pytest/ruff/mypy, and unknown projects fall back to
+    Makefile targets or neutral scores.
     """
     root = Path(root)
     scores: dict[str, float] = {}
 
-    # Test pass rate: run pytest, count pass/fail.
-    code, out = sh("python3 -m pytest tests/ -q --tb=no", cwd=str(root))
-    if code == 0:
-        scores["tests"] = 1.0
-    else:
-        # Parse "X passed, Y failed" from pytest output.
-        import re
+    profile = languages.detect(root)
+    results = languages.run_profile(profile, root)
 
-        m = re.search(r"(\d+) passed", out)
-        passed = int(m.group(1)) if m else 0
-        m = re.search(r"(\d+) failed", out)
-        failed = int(m.group(1)) if m else 0
-        total = passed + failed
-        scores["tests"] = passed / total if total > 0 else 0.0
-
-    # Lint cleanliness: ruff check.
-    code, out = sh("ruff check . --quiet", cwd=str(root))
-    scores["lint"] = 1.0 if code == 0 else 0.0
-
-    # Type cleanliness: mypy.
-    code, out = sh("mypy . --quiet", cwd=str(root))
-    scores["types"] = 1.0 if code == 0 else 0.0
+    scores["tests"] = _score_tests(profile, *results["test"])
+    scores["lint"] = _score_binary(results["lint"][0])
+    scores["types"] = _score_binary(results["types"][0])
 
     # Security cleanliness: aegis scan (if available).
     if gates.aegis_available():
@@ -155,26 +172,28 @@ def measure_quality(root: Path) -> dict:
     else:
         scores["security"] = 0.5  # Neutral if aegis unavailable.
 
-    # Documentation coverage: count wiki/*.md vs aak/*.py modules.
+    # Documentation coverage: count wiki/*.md vs source modules.
     wiki_files = list((root / "wiki").glob("*.md")) if (root / "wiki").is_dir() else []
-    aak_files = list((root / "aak").glob("*.py")) if (root / "aak").is_dir() else []
-    aak_files = [f for f in aak_files if f.name != "__init__.py"]
-    if aak_files:
-        # Each module should be mentioned in at least one wiki page.
+    src_files = [
+        f for f in root.glob(f"**/{profile.source_glob}")
+        if "node_modules" not in f.parts and "target" not in f.parts and ".git" not in f.parts
+    ]
+    if src_files:
+        # Each source module should be mentioned in at least one wiki page.
         mentioned = set()
         for wiki in wiki_files:
             text = wiki.read_text(encoding="utf-8", errors="ignore")
-            for aak in aak_files:
-                if aak.stem in text:
-                    mentioned.add(aak.stem)
-        scores["docs"] = len(mentioned) / len(aak_files)
+            for src in src_files:
+                if src.stem in text:
+                    mentioned.add(src.stem)
+        scores["docs"] = len(mentioned) / len(src_files)
     else:
         scores["docs"] = 1.0
 
     # Weighted total.
     weights: dict[str, float] = {"tests": 0.4, "lint": 0.2, "types": 0.2, "security": 0.1, "docs": 0.1}
     weighted_total: float = sum(scores[k] * weights[k] for k in weights)
-    return {"scores": scores, "total": weighted_total}
+    return {"scores": scores, "total": weighted_total, "language": profile.language}
 
 
 def load_memory(root: Path) -> list[Move]:
@@ -503,10 +522,6 @@ def climb(
         # Save state and memory.
         save_state(root, state)
         save_memory(root, memory)
-
-        # Stop if we've reached the target.
-        if state.best >= 0.99:
-            break
 
     # Summary.
     summary = {
