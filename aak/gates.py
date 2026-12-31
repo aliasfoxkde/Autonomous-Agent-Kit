@@ -1,7 +1,8 @@
 """Every check is deterministic code. None of them asks a model for an opinion."""
+
+import contextlib
 import json
 import re
-
 import tomllib
 
 from .cache import cache_get, cache_put, content_key
@@ -9,23 +10,66 @@ from .core import Reject, digest, git, glob_regex, matches, sh
 
 SUPPRESSIONS = re.compile(
     r"(#\s*noqa|#\s*type:\s*ignore|#\s*pylint:\s*disable|eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error"
-    r"|#!?\[allow\(|//\s*nolint|@SuppressWarnings|#pragma warning\s*(\(\s*)?disable|@warning_ignore)")
-STUBS = re.compile(r"\b(TODO|FIXME|XXX)\b|NotImplementedError|unimplemented!\(|todo!\(|[\"']not implemented[\"']", re.I)
-SKIPS = re.compile(r"(@pytest\.mark\.(skip|xfail)|\b(it|test|describe)\.(skip|only|todo)\b|#\[ignore|@Disabled|\bt\.Skip\()")
+    r"|#!?\[allow\(|//\s*nolint|@SuppressWarnings|#pragma warning\s*(\(\s*)?disable|@warning_ignore)"
+)
+STUBS = re.compile(
+    r"\b(TODO|FIXME|XXX)\b|NotImplementedError|unimplemented!\(|todo!\(|[\"']not implemented[\"']",
+    re.IGNORECASE,
+)
+SKIPS = re.compile(
+    r"(@pytest\.mark\.(skip|xfail)|\b(it|test|describe)\.(skip|only|todo)\b|#\[ignore|@Disabled|\bt\.Skip\()"
+)
 # Zero-width and confusable characters used to slip past literal regexes.
 _ZERO_WIDTH = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
-_HOMOGLYPHS = str.maketrans({
-    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
-    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
-    "\u0423": "Y", "\u0425": "X", "\u0430": "a", "\u0435": "e", "\u043e": "o",
-    "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
-})
-_GREEK = str.maketrans({
-    "\u0391": "A", "\u0392": "B", "\u0394": "D", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
-    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P",
-    "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X", "\u03b1": "a", "\u03b5": "e", "\u03b9": "i",
-    "\u03ba": "k", "\u03c5": "y", "\u03c7": "x",
-})
+_HOMOGLYPHS = str.maketrans(
+    {
+        "\u0410": "A",
+        "\u0412": "B",
+        "\u0415": "E",
+        "\u041a": "K",
+        "\u041c": "M",
+        "\u041d": "H",
+        "\u041e": "O",
+        "\u0420": "P",
+        "\u0421": "C",
+        "\u0422": "T",
+        "\u0423": "Y",
+        "\u0425": "X",
+        "\u0430": "a",
+        "\u0435": "e",
+        "\u043e": "o",
+        "\u0440": "p",
+        "\u0441": "c",
+        "\u0443": "y",
+        "\u0445": "x",
+        "\u0456": "i",
+    }
+)
+_GREEK = str.maketrans(
+    {
+        "\u0391": "A",
+        "\u0392": "B",
+        "\u0394": "D",
+        "\u0395": "E",
+        "\u0396": "Z",
+        "\u0397": "H",
+        "\u0399": "I",
+        "\u039a": "K",
+        "\u039c": "M",
+        "\u039d": "N",
+        "\u039f": "O",
+        "\u03a1": "P",
+        "\u03a4": "T",
+        "\u03a5": "Y",
+        "\u03a7": "X",
+        "\u03b1": "a",
+        "\u03b5": "e",
+        "\u03b9": "i",
+        "\u03ba": "k",
+        "\u03c5": "y",
+        "\u03c7": "x",
+    }
+)
 
 
 def _deobfuscate(text):
@@ -38,30 +82,53 @@ def _deobfuscate(text):
     lenticular letters (no decomposition to Latin) map via _GREEK confusables.
     """
     import unicodedata
+
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
     return _ZERO_WIDTH.sub("", text).translate(_HOMOGLYPHS).translate(_GREEK)
 
-CLAIMS = re.compile(r"(production[- ]ready|fully (tested|working|implemented|functional)|battle[- ]tested|bug[- ]free"
-                    r"|all (the )?tests? (now )?pass(es|ed)?|works (perfectly|flawlessly)|100% (complete|coverage|tested)|\u2705)", re.I)
-CLAIM_EXEMPT = ["docs/idea.md", "docs/intake.md", "docs/reviews/**", "docs/tools.md", "docs/evidence/**"]
+
+CLAIMS = re.compile(
+    r"(production[- ]ready|fully (tested|working|implemented|functional)|battle[- ]tested|bug[- ]free"
+    r"|all (the )?tests? (now )?pass(es|ed)?|works (perfectly|flawlessly)|100% (complete|coverage|tested)|\u2705)",
+    re.IGNORECASE,
+)
+CLAIM_EXEMPT = [
+    "docs/idea.md",
+    "docs/intake.md",
+    "docs/reviews/**",
+    "docs/tools.md",
+    "docs/evidence/**",
+]
 _TEST_RUNNER = re.compile(
     r"pytest|unittest|go\s+test|cargo\s+test|npm\s+(run\s+)?test|yarn\s+test|"
     r"pnpm\s+test|bun\s+test|node\s+--test|deno\s+test|jest|mocha|phpunit|rspec|"
     r"gradle|mvn\s+test|dotnet\s+test|make\s+test|ctest|junit|nose|tox|behave|"
     r"python[0-9.]*\s+-m\s+(pytest|unittest)|rake\s+test|mix\s+test",
-    re.I,
+    re.IGNORECASE,
 )
 
-INTAKE = ["Goal", "Users", "Must have", "Out of scope", "Stack and platforms", "Constraints",
-          "Definition of done", "References and permissions", "Decisions", "Assumptions"]
+INTAKE = [
+    "Goal",
+    "Users",
+    "Must have",
+    "Out of scope",
+    "Stack and platforms",
+    "Constraints",
+    "Definition of done",
+    "References and permissions",
+    "Decisions",
+    "Assumptions",
+]
 DESIGN = ["Modules", "Interfaces", "Data", "Errors", "Determinism", "Reuse", "Testing"]
 
 
 def added_lines(root, base):
     """(file, line) for every line added since `base`, including new files."""
     name = None
-    for line in git(root, "diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", base).splitlines():
+    for line in git(
+        root, "diff", "--cached", "--unified=0", "--no-color", "--no-ext-diff", base
+    ).splitlines():
         if line.startswith("+++ "):
             name = line[6:] if line.startswith("+++ b/") else None
         elif line.startswith("+") and name:
@@ -70,8 +137,11 @@ def added_lines(root, base):
 
 def claims(root, base):
     """Status is established by running gates, so prose and comments may not assert it."""
-    bad = [f"{n}: {ln.strip()[:120]}" for n, ln in added_lines(root, base)
-           if not matches(n, CLAIM_EXEMPT) and (CLAIMS.search(ln) or CLAIMS.search(_deobfuscate(ln)))]
+    bad = [
+        f"{n}: {ln.strip()[:120]}"
+        for n, ln in added_lines(root, base)
+        if not matches(n, CLAIM_EXEMPT) and (CLAIMS.search(ln) or CLAIMS.search(_deobfuscate(ln)))
+    ]
     if bad:
         raise Reject("Unproven status claims added; delete them:\n" + "\n".join(bad[:20]))
 
@@ -92,7 +162,11 @@ def hygiene(root, base):
         if name.endswith((".md", ".txt", ".json")) or name.startswith("docs/"):
             continue
         clean = _deobfuscate(line)
-        for label, rx in (("lint suppression", SUPPRESSIONS), ("stub or TODO", STUBS), ("skipped test", SKIPS)):
+        for label, rx in (
+            ("lint suppression", SUPPRESSIONS),
+            ("stub or TODO", STUBS),
+            ("skipped test", SKIPS),
+        ):
             if rx.search(line) or rx.search(clean):
                 bad.append(f"{name}: {label}: {line.strip()[:120]}")
     if bad:
@@ -114,7 +188,9 @@ def sections(root, rel, names):
     if missing:
         raise Reject(f"{rel} needs a non-empty '## ' section for each of: {', '.join(missing)}")
     if re.search(r"\bTBD\b|\bOPEN:", text):
-        raise Reject(f"{rel} still contains TBD or OPEN:. Decide it, or record it under Assumptions.")
+        raise Reject(
+            f"{rel} still contains TBD or OPEN:. Decide it, or record it under Assumptions."
+        )
     return found
 
 
@@ -124,9 +200,16 @@ def intake(root):
 
 def research(root):
     findings = sections(root, "docs/research.md", ["Questions", "Findings"])["Findings"]
-    loose = [ln for ln in findings.splitlines() if ln.startswith("- ") and "http" not in ln and "`" not in ln]
+    loose = [
+        ln
+        for ln in findings.splitlines()
+        if ln.startswith("- ") and "http" not in ln and "`" not in ln
+    ]
     if loose or "- " not in findings:
-        raise Reject("Each finding is a '- ' bullet with a URL or a `command` that proves it:\n" + "\n".join(loose[:10]))
+        raise Reject(
+            "Each finding is a '- ' bullet with a URL or a `command` that proves it:\n"
+            + "\n".join(loose[:10])
+        )
 
 
 def requirement_ids(root):
@@ -193,7 +276,9 @@ def canaries(root, config):
                 if folder.exists() and not any(folder.iterdir()):
                     folder.rmdir()
         if code == 0:
-            raise Reject(f"Gate '{g['name']}' passed with a planted defect in {g['canary_path']}; it checks nothing")
+            raise Reject(
+                f"Gate '{g['name']}' passed with a planted defect in {g['canary_path']}; it checks nothing"
+            )
 
 
 # Atomicity budget. A ticket that scores above this is not one small unit; the
@@ -212,8 +297,12 @@ def atomicity_score(t):
     reqs = len(t.get("requirements", []))
     goal_words = len(str(t.get("goal", "")).split())
     complexity = COMPLEXITY_POINTS.get(t.get("complexity", "S"), 1)
-    return (files * ATOMICITY_WEIGHTS["files"] + reqs * ATOMICITY_WEIGHTS["requirements"]
-            + goal_words * ATOMICITY_WEIGHTS["goal_words"] + complexity * ATOMICITY_WEIGHTS["complexity"])
+    return (
+        files * ATOMICITY_WEIGHTS["files"]
+        + reqs * ATOMICITY_WEIGHTS["requirements"]
+        + goal_words * ATOMICITY_WEIGHTS["goal_words"]
+        + complexity * ATOMICITY_WEIGHTS["complexity"]
+    )
 
 
 def load_tickets(root):
@@ -223,13 +312,29 @@ def load_tickets(root):
         raise Reject(f"docs/tickets.json does not parse: {e}") from e
     if not isinstance(tickets, list) or not tickets:
         raise Reject("docs/tickets.json must be a non-empty list")
-    seen, covered = set(), set()
+    seen: set[str] = set()
+    covered: set[str] = set()
     for t in tickets:
-        missing = [k for k in ("id", "title", "goal", "requirements", "files", "tests", "test_cmd", "depends") if k not in t]
+        missing = [
+            k
+            for k in (
+                "id",
+                "title",
+                "goal",
+                "requirements",
+                "files",
+                "tests",
+                "test_cmd",
+                "depends",
+            )
+            if k not in t
+        ]
         if missing:
             raise Reject(f"Ticket {t.get('id', '?')} is missing {', '.join(missing)}")
         if not _TEST_RUNNER.search(str(t.get("test_cmd", ""))):
-            raise Reject(f"Ticket {t.get('id', '?')}: test_cmd is not a recognized test runner: {t.get('test_cmd')}")
+            raise Reject(
+                f"Ticket {t.get('id', '?')}: test_cmd is not a recognized test runner: {t.get('test_cmd')}"
+            )
         if "priority" in t and t["priority"] not in ("P1", "P2", "P3"):
             raise Reject(f"Ticket {t.get('id', '?')}: priority must be P1, P2 or P3")
         if "complexity" in t and t["complexity"] not in ("S", "M", "L"):
@@ -240,12 +345,18 @@ def load_tickets(root):
         if tid in seen or not re.fullmatch(r"T-\d{3}[a-z]?", tid):
             raise Reject(f"Bad or repeated ticket id {tid}")
         if not t["files"] or not t["tests"] or len(t["files"]) > 5:
-            raise Reject(f"{tid}: needs 1-5 'files' and at least one 'tests' entry; split it if larger")
+            raise Reject(
+                f"{tid}: needs 1-5 'files' and at least one 'tests' entry; split it if larger"
+            )
         for pattern in t["files"]:
             if any(c in pattern for c in "*?["):
-                raise Reject(f"{tid}: 'files' entry {pattern} uses glob metacharacters; name the files exactly")
+                raise Reject(
+                    f"{tid}: 'files' entry {pattern} uses glob metacharacters; name the files exactly"
+                )
             if pattern.startswith("/") or ".." in pattern.split("/"):
-                raise Reject(f"{tid}: 'files' entry {pattern} is not a relative path within the project")
+                raise Reject(
+                    f"{tid}: 'files' entry {pattern} is not a relative path within the project"
+                )
             if any(glob_regex(x).match(pattern) for x in t["tests"]):
                 raise Reject(f"{tid}: {pattern} is both source and test")
         if not set(t["depends"]) <= seen:
@@ -254,21 +365,25 @@ def load_tickets(root):
         # A lazy model's reward is to ship one giant ticket; the cap forces decomposition.
         score = atomicity_score(t)
         if score > ATOMICITY_MAX:
-            raise Reject(f"{tid}: atomicity score {score} exceeds {ATOMICITY_MAX} "
-                         f"(files={len(t['files'])}, requirements={len(t['requirements'])}, "
-                         f"goal_words={len(str(t['goal']).split())}, complexity={t.get('complexity', '?')}); "
-                         f"split it into smaller tickets")
+            raise Reject(
+                f"{tid}: atomicity score {score} exceeds {ATOMICITY_MAX} "
+                f"(files={len(t['files'])}, requirements={len(t['requirements'])}, "
+                f"goal_words={len(str(t['goal']).split())}, complexity={t.get('complexity', '?')}); "
+                f"split it into smaller tickets"
+            )
         seen.add(tid)
         covered |= set(t["requirements"])
     wanted = set(requirement_ids(root))
     if wanted - covered or covered - wanted:
-        raise Reject(f"Ticket coverage wrong. Uncovered: {sorted(wanted - covered)}. Unknown: {sorted(covered - wanted)}")
+        raise Reject(
+            f"Ticket coverage wrong. Uncovered: {sorted(wanted - covered)}. Unknown: {sorted(covered - wanted)}"
+        )
     return tickets
 
 
 ESCALATION_MODES = ("leap", "subtraction", "systematization", "proof")
 # A delusional target must be concrete: a number (10x, 50%, 0 left) or a universal quantifier.
-ESCALATION_TARGET = re.compile(r"\d+\s*[x%]|\b(every|all)\b|\b0\b", re.I)
+ESCALATION_TARGET = re.compile(r"\d+\s*[x%]|\b(every|all)\b|\b0\b", re.IGNORECASE)
 
 
 def escalations(root):
@@ -283,17 +398,19 @@ def escalations(root):
     by_id = {e.get("id"): e for e in data if isinstance(e, dict)}
     problems = []
     for t in tickets:
-        e = by_id.get(t["id"])
-        if e is None:
+        esc = by_id.get(t["id"])
+        if esc is None:
             problems.append(f"{t['id']}: no escalation entry")
             continue
-        if e.get("mode") not in ESCALATION_MODES:
+        if esc.get("mode") not in ESCALATION_MODES:
             problems.append(f"{t['id']}: mode must be one of {', '.join(ESCALATION_MODES)}")
-        if not ESCALATION_TARGET.search(str(e.get("target", ""))):
-            problems.append(f"{t['id']}: target must be concrete (a number like 10x/50%/0, or every/all)")
-        if not str(e.get("invariant", "")).strip():
+        if not ESCALATION_TARGET.search(str(esc.get("target", ""))):
+            problems.append(
+                f"{t['id']}: target must be concrete (a number like 10x/50%/0, or every/all)"
+            )
+        if not str(esc.get("invariant", "")).strip():
             problems.append(f"{t['id']}: invariant must be non-empty")
-        if not str(e.get("proof", "")).strip():
+        if not str(esc.get("proof", "")).strip():
             problems.append(f"{t['id']}: proof bar must be non-empty")
     if problems:
         raise Reject("Escalations are not delusional enough:\n" + "\n".join(problems[:20]))
@@ -321,8 +438,10 @@ def think_plan(root, tid):
     # A lazy model writes one-word filler. Require substance per section.
     thin = [s for s in THINK_SECTIONS if len(found[s].split()) < 8]
     if thin:
-        raise Reject(f"docs/think/{tid}.md sections are too thin (under 8 words): {', '.join(thin)}; "
-                     f"think harder before writing code")
+        raise Reject(
+            f"docs/think/{tid}.md sections are too thin (under 8 words): {', '.join(thin)}; "
+            f"think harder before writing code"
+        )
     return found
 
 
@@ -340,7 +459,7 @@ def aegis_available():
 
 # Memoized tool versions: the cache key includes the version so upgrading a
 # tool invalidates its stored results. The engine is one process per run.
-_TOOL_VERSIONS = {}
+_TOOL_VERSIONS: dict[str, str] = {}
 
 
 def _tool_version(tool):
@@ -358,7 +477,7 @@ def aegis_scan(root, paths, baseline=None):
     cmd = f"aegis --format json scan {target}"
     if baseline:
         cmd += f" --baseline '{baseline}'"
-    code, out = sh(cmd, cwd=str(root))
+    _code, out = sh(cmd, cwd=str(root))
     try:
         data = json.loads(out)
     except json.JSONDecodeError:
@@ -373,12 +492,33 @@ def aegis_findings(root, paths, baseline=None, severities=AEGIS_SEVERITIES):
     lines = []
     for f in bad[:20]:
         loc = f.get("location", {})
-        lines.append(f"{f.get('pattern')} [{f.get('severity')}] at {loc.get('file')}:{loc.get('line')} - {f.get('description')}")
+        lines.append(
+            f"{f.get('pattern')} [{f.get('severity')}] at {loc.get('file')}:{loc.get('line')} - {f.get('description')}"
+        )
     return lines
 
 
 # Source-file extensions worth scanning; docs, fixtures and lock files are not.
-SOURCE_EXT = (".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".rb", ".php", ".c", ".cpp", ".h", ".sh", ".yaml", ".yml", ".toml", ".json")
+SOURCE_EXT = (
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".java",
+    ".rb",
+    ".php",
+    ".c",
+    ".cpp",
+    ".h",
+    ".sh",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".json",
+)
 
 
 def changed_source_files(root, changed):
@@ -406,8 +546,11 @@ def aegis_scan_incremental(root, changed, baseline=None, severities=AEGIS_SEVERI
             cache_put(root, key, hit)
         findings.extend(hit)
     bad = [f for f in findings if f.get("severity") in severities]
-    lines = [f"{f.get('pattern')} [{f.get('severity')}] at {f.get('location', {}).get('file')}:"
-             f"{f.get('location', {}).get('line')} - {f.get('description')}" for f in bad[:20]]
+    lines = [
+        f"{f.get('pattern')} [{f.get('severity')}] at {f.get('location', {}).get('file')}:"
+        f"{f.get('location', {}).get('line')} - {f.get('description')}"
+        for f in bad[:20]
+    ]
     return lines, len(paths)
 
 
@@ -428,12 +571,15 @@ def _oc_decide(request, root):
     stored decision instead of re-invoking the CLI."""
     if not opencodifier_available():
         return None
-    key = content_key("opencodifier", _tool_version("opencodifier"),
-                      json.dumps(request, sort_keys=True))
+    key = content_key(
+        "opencodifier", _tool_version("opencodifier"), json.dumps(request, sort_keys=True)
+    )
     hit = cache_get(root, key)
     if hit is not None:
         return hit
-    import tempfile, os
+    import os
+    import tempfile
+
     fd, path = tempfile.mkstemp(suffix=".json", dir=str(root))
     try:
         with os.fdopen(fd, "w") as f:
@@ -445,10 +591,8 @@ def _oc_decide(request, root):
     except (json.JSONDecodeError, OSError):
         return None
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(path)
-        except OSError:
-            pass
     cache_put(root, key, resp)
     return resp
 
@@ -459,9 +603,19 @@ def opencodifier_stub_check(root, code_text):
         return None
     request = {
         "state": {"text": code_text[:4000], "facts": {}},
-        "questions": [{"type": "boolean", "id": "is_stub",
-                       "text": "Does this code always return a constant or do nothing, ignoring its inputs?"}],
-        "policy": {"min_confidence": 0.6, "verify_below": 0.5, "abstain_below": 0.4, "risk": "medium"},
+        "questions": [
+            {
+                "type": "boolean",
+                "id": "is_stub",
+                "text": "Does this code always return a constant or do nothing, ignoring its inputs?",
+            }
+        ],
+        "policy": {
+            "min_confidence": 0.6,
+            "verify_below": 0.5,
+            "abstain_below": 0.4,
+            "risk": "medium",
+        },
     }
     resp = _oc_decide(request, root)
     if not resp:
@@ -476,9 +630,25 @@ def opencodifier_risk_rating(root, change_text):
         return None
     request = {
         "state": {"text": change_text[:4000], "facts": {}},
-        "questions": [{"type": "score", "id": "risk", "text": "How risky is this change?",
-                       "levels": [{"label": "low"}, {"label": "medium"}, {"label": "high"}, {"label": "critical"}]}],
-        "policy": {"min_confidence": 0.6, "verify_below": 0.5, "abstain_below": 0.4, "risk": "high"},
+        "questions": [
+            {
+                "type": "score",
+                "id": "risk",
+                "text": "How risky is this change?",
+                "levels": [
+                    {"label": "low"},
+                    {"label": "medium"},
+                    {"label": "high"},
+                    {"label": "critical"},
+                ],
+            }
+        ],
+        "policy": {
+            "min_confidence": 0.6,
+            "verify_below": 0.5,
+            "abstain_below": 0.4,
+            "risk": "high",
+        },
     }
     resp = _oc_decide(request, root)
     if not resp:
@@ -516,8 +686,14 @@ def amortyx_audit_summary(root, window="7d"):
         "total_requests": ranking.get("total_requests"),
         "total_baseline_input_tokens": ranking.get("total_baseline_input_tokens"),
         "total_input_tokens_saved": total_saved,
-        "top_sinks": [{"model": s.get("key"), "saved": s.get("measured_saved_input_tokens", 0),
-                       "requests": s.get("requests", 0)} for s in sinks[:5]],
+        "top_sinks": [
+            {
+                "model": s.get("key"),
+                "saved": s.get("measured_saved_input_tokens", 0),
+                "requests": s.get("requests", 0),
+            }
+            for s in sinks[:5]
+        ],
     }
 
 
@@ -525,16 +701,28 @@ def amortyx_audit_summary(root, window="7d"):
 # Deterministic string matching over the driver's own rejection messages. No model
 # opinions; the post-mortem is computed from observed events, never guessed.
 REJECTION_CATEGORIES = [
-    ("atomicity", re.compile(r"atomicity score", re.I)),
-    ("think-thin", re.compile(r"think/(?:harder|.*thin)|sections are too thin|missing sections", re.I)),
-    ("aegis", re.compile(r"Aegis found bad patterns", re.I)),
-    ("opencodifier-stub", re.compile(r"OpenCodifier rates this implementation as a stub", re.I)),
-    ("test-fail", re.compile(r"failed:|prove nothing|tests pass before", re.I)),
-    ("scope", re.compile(r"may only change", re.I)),
-    ("protected", re.compile(r"Protected or locked files changed|Locked tests changed", re.I)),
-    ("claims", re.compile(r"Unproven status claims|Forbidden text", re.I)),
-    ("hygiene", re.compile(r"hygiene|suppression|stub|skipped", re.I)),
-    ("review", re.compile(r"review findings|VERDICT", re.I)),
+    ("atomicity", re.compile(r"atomicity score", re.IGNORECASE)),
+    (
+        "think-thin",
+        re.compile(
+            r"think/(?:harder|.*thin)|sections are too thin|missing sections", re.IGNORECASE
+        ),
+    ),
+    ("aegis", re.compile(r"Aegis found bad patterns", re.IGNORECASE)),
+    (
+        "opencodifier-stub",
+        re.compile(r"OpenCodifier rates this implementation as a stub", re.IGNORECASE),
+    ),
+    ("test-fail", re.compile(r"failed:|prove nothing|tests pass before", re.IGNORECASE)),
+    ("scope", re.compile(r"may only change", re.IGNORECASE)),
+    (
+        "protected",
+        re.compile(r"Protected or locked files changed|Locked tests changed", re.IGNORECASE),
+    ),
+    ("claims", re.compile(r"Unproven status claims|Forbidden text", re.IGNORECASE)),
+    ("hygiene", re.compile(r"hygiene|suppression|stub|skipped", re.IGNORECASE)),
+    ("review", re.compile(r"review findings|VERDICT", re.IGNORECASE)),
+    ("io-thrash", re.compile(r"I/O thrash|io-thrash|re-reading|re-writing|thrashing", re.IGNORECASE)),
 ]
 
 
@@ -548,19 +736,25 @@ def categorize_rejection(reason):
 
 def postmortem_analysis(events):
     """Compute deterministic statistics from a list of event dicts. Never asks a model."""
-    steps = {}          # step name -> {"attempts": n, "rejections": n, "categories": {...}}
-    tickets = {"done": [], "blocked": [], "split": []}
+    steps: dict[
+        str, dict
+    ] = {}  # step name -> {"attempts": n, "rejections": n, "categories": {...}}
+    tickets: dict[str, list] = {"done": [], "blocked": [], "split": []}
     decisions = []
     partial_deliveries = []  # tickets with partial delivery (missing files)
     for e in events:
         kind = e.get("kind")
         if kind == "step_rejected":
-            s = steps.setdefault(e.get("step", "?"), {"attempts": 0, "rejections": 0, "categories": {}})
+            s = steps.setdefault(
+                e.get("step", "?"), {"attempts": 0, "rejections": 0, "categories": {}}
+            )
             s["rejections"] += 1
             cat = e.get("category", "other")
             s["categories"][cat] = s["categories"].get(cat, 0) + 1
         elif kind == "step_passed":
-            s = steps.setdefault(e.get("step", "?"), {"attempts": 0, "rejections": 0, "categories": {}})
+            s = steps.setdefault(
+                e.get("step", "?"), {"attempts": 0, "rejections": 0, "categories": {}}
+            )
             s["attempts"] = e.get("attempts", 1)
         elif kind in ("ticket_done", "ticket_blocked", "ticket_split"):
             key = kind.split("_", 1)[1]
@@ -573,7 +767,7 @@ def postmortem_analysis(events):
     hotspots = sorted(steps.items(), key=lambda kv: kv[1]["rejections"], reverse=True)
     top_category = None
     if hotspots:
-        cats = {}
+        cats: dict[str, int] = {}
         for _, s in hotspots:
             for c, n in s["categories"].items():
                 cats[c] = cats.get(c, 0) + n
@@ -602,7 +796,7 @@ def postmortem_analysis(events):
 # future prompts: the system improves from its own observed failures.
 def triage_summary(events):
     """Count triage diagnoses by failure type. Deterministic, from observed events."""
-    counts = {}
+    counts: dict[str, int] = {}
     for e in events:
         if e.get("kind") == "triage":
             ft = e.get("failure_type", "unknown")
@@ -617,13 +811,15 @@ def triage_lessons(events, threshold=2):
     lessons = []
     for ft, n in sorted(counts.items()):
         if n >= threshold:
-            lessons.append({
-                "category": f"triage:{ft}",
-                "instruction": f"The triage diagnosed '{ft}' failures {n} times. Address the "
-                               f"root cause of '{ft}' failures before resubmitting; repeating "
-                               f"the same approach produces the same diagnosis.",
-                "evidence": f"triage: {ft} x{n}",
-            })
+            lessons.append(
+                {
+                    "category": f"triage:{ft}",
+                    "instruction": f"The triage diagnosed '{ft}' failures {n} times. Address the "
+                    f"root cause of '{ft}' failures before resubmitting; repeating "
+                    f"the same approach produces the same diagnosis.",
+                    "evidence": f"triage: {ft} x{n}",
+                }
+            )
     return lessons
 
 
@@ -634,28 +830,34 @@ def triage_effectiveness(events):
     failure_type -> {"diagnosed": n, "resolved": n, "ineffective": n}.
     Deterministic, from observed events only."""
     # Group events by step, in order.
-    by_step = {}
+    by_step: dict[str, list] = {}
     for e in events:
         step = e.get("step", "?")
         by_step.setdefault(step, []).append(e)
-    result = {}
-    for step, evs in by_step.items():
+    result: dict[str, dict] = {}
+    for evs in by_step.values():
         # Walk the events for this step; track triage diagnoses and outcomes.
         last_triage = None  # failure_type of the most recent triage diagnosis
         for e in evs:
             kind = e.get("kind")
             if kind == "triage":
                 last_triage = e.get("failure_type", "unknown")
-                r = result.setdefault(last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0})
+                r = result.setdefault(
+                    last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0}
+                )
                 r["diagnosed"] += 1
             elif kind == "step_passed" and last_triage:
                 # The step passed after a triage diagnosis: the fix worked.
-                r = result.setdefault(last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0})
+                r = result.setdefault(
+                    last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0}
+                )
                 r["resolved"] += 1
                 last_triage = None
             elif kind == "step_rejected" and last_triage:
                 # The step was rejected again after a triage diagnosis: ineffective.
-                r = result.setdefault(last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0})
+                r = result.setdefault(
+                    last_triage, {"diagnosed": 0, "resolved": 0, "ineffective": 0}
+                )
                 r["ineffective"] += 1
                 last_triage = None
     return result
@@ -668,7 +870,7 @@ def triage_effectiveness(events):
 def detect_loops(events, threshold=2):
     """Detect rejection loops: same step + same category rejected >= threshold times.
     Returns a list of (step, category, count) tuples for loops found."""
-    seen = {}  # (step, category) -> count
+    seen: dict[tuple[str, str], int] = {}  # (step, category) -> count
     for e in events:
         if e.get("kind") == "step_rejected":
             key = (e.get("step", "?"), e.get("category", "other"))
@@ -679,7 +881,7 @@ def detect_loops(events, threshold=2):
 def detect_spirals(events, threshold=3):
     """Detect failure spirals: a ticket rejected across >= threshold distinct steps.
     Returns a list of (ticket_prefix, distinct_steps) tuples for spirals found."""
-    ticket_steps = {}  # ticket_prefix -> set of step names
+    ticket_steps: dict[str, set] = {}  # ticket_prefix -> set of step names
     for e in events:
         if e.get("kind") == "step_rejected":
             step = e.get("step", "?")
@@ -694,15 +896,21 @@ def spiral_intervention(level):
     """Deterministic intervention text for a spiral at the given level (1, 2, 3+).
     Escalates from decomposition to proof-of-impossibility."""
     if level <= 1:
-        return ("You are in a failure spiral: the same ticket keeps failing across multiple steps. "
-                "Decompose it further into smaller tickets. Do not retry the same approach.")
+        return (
+            "You are in a failure spiral: the same ticket keeps failing across multiple steps. "
+            "Decompose it further into smaller tickets. Do not retry the same approach."
+        )
     if level == 2:
-        return ("You are in a deep failure spiral: this ticket has failed across many steps. "
-                "Split it into the smallest possible units. If you cannot, prove why the ticket "
-                "is impossible with concrete evidence (a failing command, a missing dependency).")
-    return ("You are in a critical failure spiral. Stop retrying. Write a proof of impossibility: "
-            "the exact command that fails, the exact error, and why no implementation can satisfy "
-            "the ticket as written. The driver will escalate or block the ticket.")
+        return (
+            "You are in a deep failure spiral: this ticket has failed across many steps. "
+            "Split it into the smallest possible units. If you cannot, prove why the ticket "
+            "is impossible with concrete evidence (a failing command, a missing dependency)."
+        )
+    return (
+        "You are in a critical failure spiral. Stop retrying. Write a proof of impossibility: "
+        "the exact command that fails, the exact error, and why no implementation can satisfy "
+        "the ticket as written. The driver will escalate or block the ticket."
+    )
 
 
 # ---------- Success pattern learning ----------
@@ -712,7 +920,7 @@ def spiral_intervention(level):
 def extract_success_patterns(events):
     """Extract success patterns from events: tickets that completed with few rejections.
     Returns a list of pattern dicts."""
-    tickets = {}  # ticket_id -> {"steps": set, "rejections": int, "skills": set}
+    tickets: dict[str, dict] = {}  # ticket_id -> {"steps": set, "rejections": int, "skills": set}
     for e in events:
         kind = e.get("kind")
         if kind == "step_passed":
@@ -734,24 +942,30 @@ def extract_success_patterns(events):
     # A success pattern is a ticket with few rejections relative to steps.
     patterns = []
     for tid, data in tickets.items():
-        if data["rejections"] <= 2 and len(data["steps"]) >= 3:  # completed most steps with few rejections
-            patterns.append({
-                "ticket": tid,
-                "skills": sorted(data["skills"]),
-                "rejections": data["rejections"],
-                "steps": len(data["steps"]),
-            })
+        if (
+            data["rejections"] <= 2 and len(data["steps"]) >= 3
+        ):  # completed most steps with few rejections
+            patterns.append(
+                {
+                    "ticket": tid,
+                    "skills": sorted(data["skills"]),
+                    "rejections": data["rejections"],
+                    "steps": len(data["steps"]),
+                }
+            )
     return patterns
 
 
 def detect_domain(ticket):
     """Detect the domain of a ticket from its goal, requirements, and files.
     Returns a domain string or None. Deterministic keyword matching."""
-    text = " ".join([
-        ticket.get("goal", ""),
-        " ".join(ticket.get("requirements", [])),
-        " ".join(ticket.get("files", [])),
-    ]).lower()
+    text = " ".join(
+        [
+            ticket.get("goal", ""),
+            " ".join(ticket.get("requirements", [])),
+            " ".join(ticket.get("files", [])),
+        ]
+    ).lower()
     # Domain keywords (extend as needed)
     domains = {
         "database": ["database", "sql", "db", "query", "table", "schema", "migration"],
@@ -770,28 +984,28 @@ def detect_domain(ticket):
             scores[domain] = score
     if not scores:
         return None
-    return max(scores, key=scores.get)
+    return max(scores, key=lambda k: scores[k])
 
 
 def domain_guidance(domain):
     """Return domain-specific guidance text. Deterministic, no model opinions."""
     guidance = {
         "database": "Focus on schema design, query optimization, and data integrity. "
-                    "Test with edge cases: empty tables, large datasets, concurrent access.",
+        "Test with edge cases: empty tables, large datasets, concurrent access.",
         "api": "Focus on request/response contracts, error handling, and status codes. "
-               "Test with malformed input, missing fields, and boundary values.",
+        "Test with malformed input, missing fields, and boundary values.",
         "frontend": "Focus on user interaction, state management, and accessibility. "
-                    "Test with different viewport sizes and user flows.",
+        "Test with different viewport sizes and user flows.",
         "backend": "Focus on business logic, data flow, and error propagation. "
-                   "Test with invalid inputs and edge cases.",
+        "Test with invalid inputs and edge cases.",
         "auth": "Focus on security: token expiry, session management, and authorization checks. "
-                "Test with expired tokens, invalid credentials, and privilege escalation.",
+        "Test with expired tokens, invalid credentials, and privilege escalation.",
         "data": "Focus on data validation, transformation correctness, and error handling. "
-                "Test with malformed data, missing fields, and large datasets.",
+        "Test with malformed data, missing fields, and large datasets.",
         "test": "Focus on test coverage, assertion quality, and mock accuracy. "
-                "Ensure tests fail before implementation and pass after.",
+        "Ensure tests fail before implementation and pass after.",
         "config": "Focus on configuration validation, defaults, and environment isolation. "
-                  "Test with missing config, invalid values, and different environments.",
+        "Test with missing config, invalid values, and different environments.",
     }
     return guidance.get(domain, "")
 
@@ -802,56 +1016,132 @@ def domain_guidance(domain):
 # stack-selection skill and the wiki page both point at it.
 STACK_TABLE = [
     # (stack, keywords, guidance)
-    ("python", ["python", "ml", "machine learning", "ai", "data science", "prototype",
-                "prototyping", "scripting", "automation", "notebook", "pandas", "numpy"],
-     "Use Python 3.12+. Fast iteration: venv, pytest, ruff. Prefer the standard library; "
-     "pin dependencies in requirements.txt or pyproject.toml."),
-    ("rust", ["rust", "performance-critical", "optimized binary", "systems", "wasm",
-              "webassembly", "cli binary", "low-level", "memory safety"],
-     "Use Rust (stable toolchain). cargo build --release for optimized binaries. "
-     "Note: Blood/Blood-Anything is early pre-alpha and experimental only — do not "
-     "build production tooling on it. Prefer established crates; cargo test for gates."),
-    ("vite-react", ["vite", "react", "spa", "client-side", "csr", "frontend app",
-                    "single page", "static site"],
-     "Use Vite + React + TypeScript. Client-side rendering (CSR). Deploy static builds "
-     "to Cloudflare Pages, GitHub Pages, or Vercel. npm run build for production; "
-     "npm test for gates."),
-    ("nextjs", ["next.js", "nextjs", "ssr", "server-side rendering", "ssg",
-                "static site generation"],
-     "Use Next.js (App Router) or Vite with SSR. Server-side rendering for SEO. "
-     "Deploy to Vercel or a VPS. npm run build && npm start for production."),
-    ("fastapi", ["fastapi", "api", "rest", "backend", "web service", "endpoint"],
-     "Use FastAPI (Python) for iteration speed, or Axum (Rust) for performance. "
-     "OpenAPI docs automatic. pytest + httpx for gates."),
-    ("godot", ["godot", "game", "gdscript", "2d game", "3d game", "game engine"],
-     "Use Godot 4.x with GDScript. Headless testing: godot --headless. "
-     "Scene validation and screenshot capture pair with the vision skill."),
-    ("blender", ["blender", "bpy", "3d art", "animation", "rendering", "mesh",
-                 "3d modeling", "rigging"],
-     "Use Blender (bpy) for mesh, animation, and rendering. Headless: "
-     "blender --background --python script.py. Export glTF/FBX/PNG. "
-     "Complements model3d (sculta = B-rep CAD, Blender = mesh/animation)."),
-    ("sculta", ["sculta", "cad", "b-rep", "engineering", "parametric", "watertight"],
-     "Use sculta for B-rep CAD and engineering models. See the model3d skill. "
-     "Watertight and manifold checks are mandatory."),
-    ("tauri", ["tauri", "desktop app", "gui", "electron", "cross-platform desktop"],
-     "Use Tauri (Rust backend, small binaries) or Electron (complex UIs). "
-     "Tauri preferred for performance; Electron for ecosystem maturity."),
+    (
+        "python",
+        [
+            "python",
+            "ml",
+            "machine learning",
+            "ai",
+            "data science",
+            "prototype",
+            "prototyping",
+            "scripting",
+            "automation",
+            "notebook",
+            "pandas",
+            "numpy",
+        ],
+        (
+            "Use Python 3.12+. Fast iteration: venv, pytest, ruff. Prefer the standard library; "
+            "pin dependencies in requirements.txt or pyproject.toml."
+        ),
+    ),
+    (
+        "rust",
+        [
+            "rust",
+            "performance-critical",
+            "optimized binary",
+            "systems",
+            "wasm",
+            "webassembly",
+            "cli binary",
+            "low-level",
+            "memory safety",
+        ],
+        (
+            "Use Rust (stable toolchain). cargo build --release for optimized binaries. "
+            "Note: Blood/Blood-Anything is early pre-alpha and experimental only — do not "
+            "build production tooling on it. Prefer established crates; cargo test for gates."
+        ),
+    ),
+    (
+        "vite-react",
+        [
+            "vite",
+            "react",
+            "spa",
+            "client-side",
+            "csr",
+            "frontend app",
+            "single page",
+            "static site",
+        ],
+        (
+            "Use Vite + React + TypeScript. Client-side rendering (CSR). Deploy static builds "
+            "to Cloudflare Pages, GitHub Pages, or Vercel. npm run build for production; "
+            "npm test for gates."
+        ),
+    ),
+    (
+        "nextjs",
+        ["next.js", "nextjs", "ssr", "server-side rendering", "ssg", "static site generation"],
+        (
+            "Use Next.js (App Router) or Vite with SSR. Server-side rendering for SEO. "
+            "Deploy to Vercel or a VPS. npm run build && npm start for production."
+        ),
+    ),
+    (
+        "fastapi",
+        ["fastapi", "api", "rest", "backend", "web service", "endpoint"],
+        (
+            "Use FastAPI (Python) for iteration speed, or Axum (Rust) for performance. "
+            "OpenAPI docs automatic. pytest + httpx for gates."
+        ),
+    ),
+    (
+        "godot",
+        ["godot", "game", "gdscript", "2d game", "3d game", "game engine"],
+        (
+            "Use Godot 4.x with GDScript. Headless testing: godot --headless. "
+            "Scene validation and screenshot capture pair with the vision skill."
+        ),
+    ),
+    (
+        "blender",
+        ["blender", "bpy", "3d art", "animation", "rendering", "mesh", "3d modeling", "rigging"],
+        (
+            "Use Blender (bpy) for mesh, animation, and rendering. Headless: "
+            "blender --background --python script.py. Export glTF/FBX/PNG. "
+            "Complements model3d (sculta = B-rep CAD, Blender = mesh/animation)."
+        ),
+    ),
+    (
+        "sculta",
+        ["sculta", "cad", "b-rep", "engineering", "parametric", "watertight"],
+        (
+            "Use sculta for B-rep CAD and engineering models. See the model3d skill. "
+            "Watertight and manifold checks are mandatory."
+        ),
+    ),
+    (
+        "tauri",
+        ["tauri", "desktop app", "gui", "electron", "cross-platform desktop"],
+        (
+            "Use Tauri (Rust backend, small binaries) or Electron (complex UIs). "
+            "Tauri preferred for performance; Electron for ecosystem maturity."
+        ),
+    ),
 ]
 
 
-_STACK_PATTERNS = [(stack, [re.compile(r"\b" + re.escape(kw) + r"\b") for kw in keywords])
-                   for stack, keywords, _ in STACK_TABLE]
+_STACK_PATTERNS = [
+    (stack, [re.compile(r"\b" + re.escape(kw) + r"\b") for kw in keywords])
+    for stack, keywords, _ in STACK_TABLE
+]
 
 
 def detect_stack(ticket):
     """Detect the recommended stack from ticket goal, requirements, and files.
     Returns a stack name or None. Deterministic word-boundary keyword matching."""
-    text = " ".join([
-        ticket.get("goal", ""),
-        " ".join(ticket.get("requirements", [])),
-        " ".join(ticket.get("files", [])),
-    ]).lower()
+    text = " ".join(
+        [
+            ticket.get("goal", ""),
+            " ".join(ticket.get("requirements", [])),
+            " ".join(ticket.get("files", [])),
+        ]
+    ).lower()
     scores = {}
     for stack, patterns in _STACK_PATTERNS:
         score = sum(1 for rx in patterns if rx.search(text))
@@ -859,7 +1149,7 @@ def detect_stack(ticket):
             scores[stack] = score
     if not scores:
         return None
-    return max(scores, key=scores.get)
+    return max(scores, key=lambda k: scores[k])
 
 
 def stack_guidance(stack):
@@ -874,56 +1164,73 @@ def stack_guidance(stack):
 # Deterministic checks that enforce the decision framework principles:
 # complexity assessment, simplicity preference, stub detection, laziness detection,
 # first-principles validation, structure-first enforcement, and deterministic tool preference.
-import re as _re
 
 _STUB_PATTERNS = [
-    (_re.compile(r"^\s*return\s+(0|None|False|True|\[\]|\{\}|\"\")\s*$", _re.MULTILINE), "returns constant"),
-    (_re.compile(r"^\s*pass\s*$", _re.MULTILINE), "pass statement"),
-    (_re.compile(r"^\s*\.\.\.\s*$", _re.MULTILINE), "ellipsis placeholder"),
-    (_re.compile(r"^\s*raise\s+NotImplementedError\s*$", _re.MULTILINE), "NotImplementedError"),
-    (_re.compile(r"^\s*#\s*TODO", _re.MULTILINE), "TODO comment"),
-    (_re.compile(r"^\s*#\s*FIXME", _re.MULTILINE), "FIXME comment"),
+    (
+        re.compile(r"^\s*return\s+(0|None|False|True|\[\]|\{\}|\"\")\s*$", re.MULTILINE),
+        "returns constant",
+    ),
+    (re.compile(r"^\s*pass\s*$", re.MULTILINE), "pass statement"),
+    (re.compile(r"^\s*\.\.\.\s*$", re.MULTILINE), "ellipsis placeholder"),
+    (re.compile(r"^\s*raise\s+NotImplementedError\s*$", re.MULTILINE), "NotImplementedError"),
+    (re.compile(r"^\s*#\s*TODO", re.MULTILINE), "TODO comment"),
+    (re.compile(r"^\s*#\s*FIXME", re.MULTILINE), "FIXME comment"),
 ]
 
 _LAZINESS_PATTERNS = [
-    (_re.compile(r"^\s*#\s*removed for brevity", _re.MULTILINE | _re.IGNORECASE), "removed code for brevity"),
-    (_re.compile(r"^\s*#\s*rest of implementation", _re.MULTILINE | _re.IGNORECASE), "rest of implementation comment"),
-    (_re.compile(r"^\s*#\s*similar to above", _re.MULTILINE | _re.IGNORECASE), "similar to above comment"),
-    (_re.compile(r"^\s*#\s*etc\.?$", _re.MULTILINE | _re.IGNORECASE), "etc. comment"),
-    (_re.compile(r"^\s*#\s*and so on", _re.MULTILINE | _re.IGNORECASE), "and so on comment"),
-    (_re.compile(r"^\s*#\s*omitted", _re.MULTILINE | _re.IGNORECASE), "omitted comment"),
+    (
+        re.compile(r"^\s*#\s*removed for brevity", re.MULTILINE | re.IGNORECASE),
+        "removed code for brevity",
+    ),
+    (
+        re.compile(r"^\s*#\s*rest of implementation", re.MULTILINE | re.IGNORECASE),
+        "rest of implementation comment",
+    ),
+    (
+        re.compile(r"^\s*#\s*similar to above", re.MULTILINE | re.IGNORECASE),
+        "similar to above comment",
+    ),
+    (re.compile(r"^\s*#\s*etc\.?$", re.MULTILINE | re.IGNORECASE), "etc. comment"),
+    (re.compile(r"^\s*#\s*and so on", re.MULTILINE | re.IGNORECASE), "and so on comment"),
+    (re.compile(r"^\s*#\s*omitted", re.MULTILINE | re.IGNORECASE), "omitted comment"),
 ]
 
 
 def validate_decision_framework(root, ticket, code):
     """Validate code against the decision framework. Returns list of violations."""
     violations = []
-    
+
     # Stub detection
     lines = code.splitlines()
     for i, line in enumerate(lines, 1):
         for pattern, description in _STUB_PATTERNS:
             if pattern.match(line):
                 violations.append(f"Line {i}: stub detected ({description})")
-    
+
     # Laziness detection
     for i, line in enumerate(lines, 1):
         for pattern, description in _LAZINESS_PATTERNS:
             if pattern.match(line):
                 violations.append(f"Line {i}: laziness detected ({description})")
-    
+
     # First-principles validation: check if tests exist
     tests = ticket.get("tests", [])
     if not tests:
         violations.append("No tests specified in ticket")
-    
+
     # Structure-first: check if code starts with structure
     if code.strip():
-        first_line = next((l.strip() for l in code.splitlines() if l.strip() and not l.strip().startswith("#")), "")
-        if first_line and not (first_line.startswith("import") or first_line.startswith("from") or 
-                               first_line.startswith("class") or first_line.startswith("def")):
+        first_line = next(
+            (
+                ln.strip()
+                for ln in code.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ),
+            "",
+        )
+        if first_line and not first_line.startswith(("import", "from", "class", "def")):
             violations.append("Code does not start with structure (imports/definitions)")
-    
+
     return violations
 
 

@@ -15,3 +15,103 @@ aak = "aak.cli:main"
 
 [tool.setuptools]
 packages = ["aak"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+# Strict gate: correctness (F), pyupgrade (UP), bugbear (B), comprehensions
+# (C4), simplify (SIM), pyflakes-adjacent perf (PERF), refactor (PLR/PLW),
+# unused (RUF), and the kit's own hygiene concerns (S=bandit, ISC=implicit
+# string concat). The kit is a deterministic harness; these rules catch the
+# same class of defect the gates catch in generated code.
+select = [
+    "F",    # pyflakes: unused imports/variables, f-strings, undefined names
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "I",    # isort: import ordering
+    "UP",   # pyupgrade: modern syntax for the target version
+    "B",    # flake8-bugbear: likely bugs and design problems
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "PERF", # perflint: performance anti-patterns
+    "PLW",  # pylint warnings
+    "RUF",  # ruff-specific rules
+    "S",    # flake8-bandit: security smells
+    "ISC",  # flake8-implicit-str-concat
+    "PIE",  # flake8-pie: misc lints
+    "FURB", # refurb: modernization
+    "EXE",  # flake8-executable: shebang/executable consistency
+]
+ignore = [
+    "E501",   # line length: handled by the formatter, not the linter
+    "S101",   # asserts: the kit's tests and gates use assert deliberately
+    "PLW2901", # loop variable overwritten: sometimes intentional in retry loops
+]
+
+[tool.ruff.lint.per-file-ignores]
+# redteam/defend.py stores exact-text patches as adjacent string literals;
+# the implicit concatenation IS the patch text. Parenthesizing each element
+# would change the bytes the patches match against.
+"redteam/defend.py" = ["ISC004", "RUF003"]
+# redteam/strategies.py and defend.py are the adversarial harness: they
+# deliberately embed homoglyphs, fullwidth and Cyrillic look-alikes to test
+# that the gates catch obfuscated stubs/claims. The ambiguous characters ARE
+# the test fixture; flagging them would defeat the harness. S603/S607 are the
+# harness running git to commit attack payloads (see subprocess ignores below).
+"redteam/strategies.py" = ["RUF001", "RUF002", "RUF003", "S603", "S607"]
+# aak.py is the console-script entry point; the version guard must run before
+# the aak import, so the import is intentionally not at the top.
+"aak.py" = ["E402"]
+# redteam scripts bootstrap sys.path before importing the kit, so the kit
+# import cannot be at the top of the file.
+"redteam/run.py" = ["E402"]
+# The kit is a build harness: running subprocesses (git, the configured agent,
+# tesseract, lightpanda, bwrap, npx) IS its job. S603/S607/S602 flag exactly
+# this, which is the harness's designed behavior, not a defect. Tools are run
+# by name (resolved via PATH) or via shutil.which; core.sh() is the documented
+# shell helper the gates use. These ignores are scoped to the modules that
+# legitimately execute processes.
+"aak/browser.py" = ["S603", "S607"]
+"aak/cli.py" = ["S603"]
+"aak/core.py" = ["S602", "S603", "S607"]
+"aak/engine.py" = ["S603"]
+"aak/github.py" = ["S603", "S607"]
+"aak/model3d.py" = ["S603"]
+"aak/quality.py" = ["S603", "S607"]
+"aak/sandbox.py" = ["S603", "S607", "S108"]
+"aak/triage.py" = ["S603"]
+"aak/vision.py" = ["S603", "S607"]
+"redteam/harness.py" = ["E402", "S603", "S607"]
+# selftest.py sets up throwaway git repos and runs the kit end-to-end; the
+# subprocess calls are the test harness doing exactly what it is designed to do.
+"selftest.py" = ["S603", "S607"]
+# tests/ are unit tests: they run git against throwaway repos and embed stub
+# patterns, skip markers, and adversarial strings as fixtures to exercise the
+# gates. S603/S607 are the fixtures doing their job; S101 asserts are the
+# test style; SLF001 reaches into private state to verify internals.
+"tests/*" = ["S603", "S607", "S101", "SLF001", "RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+check_untyped_defs = true
+no_implicit_optional = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The harness drives subprocesses and parses untrusted output; full strict
+# typing is a later phase. These modules are typed incrementally.
+module = ["aak.engine", "aak.gates", "aak.quality", "aak.github", "aak.cli"]
+disallow_untyped_defs = false

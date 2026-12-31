@@ -1,0 +1,85 @@
+# GitForge local CI pipeline for Autonomous-Agent-Kit.
+# Mirrors .github/workflows/ci.yml — GitForge is the primary CI/CD platform;
+# GitHub Actions is the backup/sync mirror.
+#
+# This pipeline validates the AAK kit's Python code, Rust accelerator, and
+# integration tests. It runs on every push and tag.
+#
+# Documented differences from the GitHub workflow:
+# - Jobs run inside the pre-warmed aak-ci:1 image (infrastructure/docker/aak-ci.Dockerfile).
+#   The image must exist on every runner host BEFORE jobs reference it.
+# - The graph is a single chain (shared per-run workspace; runner capacity 2).
+# - Coverage thresholds are enforced in the coverage job.
+# - Aegis scans with the committed .aegis-baseline.json; only findings absent
+#   from the baseline fail the job.
+# - Publishing releases and pushing remain host-side steps (gh CLI, gitforge CLI).
+name: aak-ci
+version: "1.0"
+trigger_on:
+  - push
+  - tag
+environment: {}
+jobs:
+  - name: lint
+    image: aak-ci:1
+    steps:
+      - name: Ruff (strict gate)
+        run: ruff check aak/ tests/
+      - name: Mypy (type checking)
+        run: mypy aak/
+    timeout: 15m
+
+  - name: rust-accelerator
+    image: aak-ci:1
+    needs: [lint]
+    steps:
+      - name: Rust formatting check
+        run: cd rust-accelerator && cargo fmt --all -- --check
+      - name: Cargo clippy (deny warnings)
+        run: cd rust-accelerator && cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust tests
+        run: cd rust-accelerator && cargo test --workspace
+    timeout: 20m
+
+  - name: test
+    image: aak-ci:1
+    needs: [rust-accelerator]
+    steps:
+      - name: Python unit tests (pytest)
+        run: python3 -m pytest tests/ test_feedback_loop.py -q
+      - name: Selftest (28 checks)
+        run: python3 selftest.py --parallel 8
+      - name: Dogfood (kit source hygiene)
+        run: python3 dogfood.py
+    timeout: 30m
+
+  - name: coverage
+    image: aak-ci:1
+    needs: [test]
+    steps:
+      - name: Coverage gate (84%+ lines)
+        run: |
+          coverage run --source=aak -m pytest tests/ test_feedback_loop.py -q
+          coverage report --fail-under=84
+    timeout: 20m
+
+  - name: aegis
+    image: aak-ci:1
+    needs: [coverage]
+    steps:
+      - name: Aegis pattern scan (baseline-gated)
+        run: aegis --format human -c production scan . --baseline .aegis-baseline.json
+    timeout: 15m
+
+  - name: integration
+    image: aak-ci:1
+    needs: [aegis]
+    steps:
+      - name: E2E smoke test (if available)
+        run: |
+          if [ -f e2e_test.py ]; then
+            python3 e2e_test.py
+          else
+            echo "No e2e_test.py found; skipping"
+          fi
+    timeout: 15m

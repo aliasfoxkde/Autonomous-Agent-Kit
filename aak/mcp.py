@@ -3,6 +3,7 @@
 Exposes AAK operations as MCP tools. Uses stdlib only; runs as a subprocess
 communicating over stdin/stdout with JSON-RPC 2.0.
 """
+
 import json
 import sys
 from pathlib import Path
@@ -78,13 +79,18 @@ def handle_request(request, engine):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{
-                        "type": "text",
-                        "text": json.dumps({
-                            "done": engine.state["done"],
-                            "tickets": engine.state["tickets"],
-                        }, indent=2),
-                    }]
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                {
+                                    "done": engine.state["done"],
+                                    "tickets": engine.state["tickets"],
+                                },
+                                indent=2,
+                            ),
+                        }
+                    ]
                 },
             }
 
@@ -93,10 +99,12 @@ def handle_request(request, engine):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{
-                        "type": "text",
-                        "text": json.dumps(engine.state["tickets"], indent=2),
-                    }]
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(engine.state["tickets"], indent=2),
+                        }
+                    ]
                 },
             }
 
@@ -113,9 +121,7 @@ def handle_request(request, engine):
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {
-                    "content": [{"type": "text", "text": f"Retried {ticket_id}"}]
-                },
+                "result": {"content": [{"type": "text", "text": f"Retried {ticket_id}"}]},
             }
 
         if tool_name == "triage":
@@ -123,10 +129,12 @@ def handle_request(request, engine):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{
-                        "type": "text",
-                        "text": json.dumps(engine.get_triage_queue(), indent=2),
-                    }]
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(engine.get_triage_queue(), indent=2),
+                        }
+                    ]
                 },
             }
 
@@ -137,10 +145,12 @@ def handle_request(request, engine):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{
-                        "type": "text",
-                        "text": json.dumps(events, indent=2),
-                    }]
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(events, indent=2),
+                        }
+                    ]
                 },
             }
 

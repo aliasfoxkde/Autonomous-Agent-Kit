@@ -1,54 +1,80 @@
 """The state machine. The driver decides what happens next; the model only does one step."""
+
 import json
 import shutil
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-
 import tomllib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import cache, decision, gates, github, insight, quality, scheduler, triage, validate
 from .core import Reject, digest, git, matches, read_json, sh, state_dir, write_json
 
-ALWAYS_PROTECTED = ["aak/**", "aak.py", "selftest.py", "aak.toml", "skills/**", "personas/**", "AGENTS.md", "REPORT.md"]
+ALWAYS_PROTECTED = [
+    "aak/**",
+    "aak.py",
+    "selftest.py",
+    "aak.toml",
+    "skills/**",
+    "personas/**",
+    "AGENTS.md",
+    "REPORT.md",
+]
 
 # Deterministic instructions injected when the post-mortem observes a failure pattern.
 # These are not model opinions; they are fixed responses to observed rejection categories.
 LESSON_INSTRUCTIONS = {
     "atomicity": "Your tickets are too large. Split every ticket into smaller units: one file, "
-                 "one requirement, one observable outcome. A ticket that touches more than two "
-                 "files or two requirements will be rejected.",
+    "one requirement, one observable outcome. A ticket that touches more than two "
+    "files or two requirements will be rejected.",
     "think-thin": "Your think analysis is too thin. Write real substance in every section of "
-                  "docs/think/<T-xxx>.md: Understanding, Approach, Risks, Test strategy, Done when. "
-                  "One-word filler is rejected. Think harder on hard tickets.",
+    "docs/think/<T-xxx>.md: Understanding, Approach, Risks, Test strategy, Done when. "
+    "One-word filler is rejected. Think harder on hard tickets.",
     "aegis": "Aegis found bad patterns in your code (secrets, dangerous calls, anomalies). "
-             "Remove them before resubmitting. Never hardcode credentials or call destructive commands.",
+    "Remove them before resubmitting. Never hardcode credentials or call destructive commands.",
     "opencodifier-stub": "OpenCodifier rates your implementation as a stub. It ignores its inputs "
-                         "or always returns a constant. Implement the real logic.",
+    "or always returns a constant. Implement the real logic.",
     "test-fail": "Your tests fail or prove nothing. Write tests that fail before implementation "
-                 "and pass after. A test that passes before any code proves nothing.",
+    "and pass after. A test that passes before any code proves nothing.",
     "scope": "You changed files outside the ticket's allowed set. Only change the files named in "
-             "the ticket. Do not touch anything else.",
+    "the ticket. Do not touch anything else.",
     "protected": "You changed protected or locked files. Never edit the driver, skills, gates, "
-                 "or locked tests. They are off limits.",
+    "or locked tests. They are off limits.",
     "claims": "You wrote unproven status claims. Never say 'production ready', 'fully tested', "
-              "'all tests pass' or similar. Prove with evidence, not adjectives.",
+    "'all tests pass' or similar. Prove with evidence, not adjectives.",
     "hygiene": "You added lint suppressions, stubs, or skipped tests. Remove them. Fix the "
-               "underlying issue instead of suppressing it.",
+    "underlying issue instead of suppressing it.",
     "review": "Review findings are open. Address every finding before the ticket can pass.",
     "blocked": "A ticket was blocked. Do not give up: decompose it further, try a different "
-               "approach, or prove the blocker with evidence.",
+    "approach, or prove the blocker with evidence.",
+    "io-thrash": "You are re-reading or re-writing the same files multiple times without progress. "
+    "Stop. Read each file once. Write each file once. Make progress before retrying. "
+    "If you cannot make progress, write a proof of what is blocking you.",
 }
 
 
 class Engine:
     def __init__(self, root):
-        self.project = root.resolve()  # the checkout the human sees; the build may run in a worktree of it
+        self.project = (
+            root.resolve()
+        )  # the checkout the human sees; the build may run in a worktree of it
         self.root = self.project
         self.cfg = tomllib.loads((self.project / "aak.toml").read_text(encoding="utf-8"))
         self.home = state_dir(self.project)
-        self.state = read_json(self.home / "state.json", {"done": [], "locked": {}, "tickets": {}, "audits": 0, "decisions": {}, "triage_queue": [], "parallel_work": {}})
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.state = read_json(
+            self.home / "state.json",
+            {
+                "done": [],
+                "locked": {},
+                "tickets": {},
+                "audits": 0,
+                "decisions": {},
+                "triage_queue": [],
+                "parallel_work": {},
+            },
+        )
         self._lock = threading.Lock()  # protects shared state writes (events, state.json, log)
         self._local = threading.local()  # per-thread work root for parallel ticket execution
 
@@ -91,9 +117,8 @@ class Engine:
     def event(self, kind, **fields):
         """Append one structured event to the learning log. The post-mortem reads these."""
         record = {"ts": time.time(), "kind": kind, **fields}
-        with self._lock:
-            with (self.home / "events.jsonl").open("a", encoding="utf-8") as f:
-                f.write(json.dumps(record) + "\n")
+        with self._lock, (self.home / "events.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
 
     def read_events(self):
         path = self.home / "events.jsonl"
@@ -110,12 +135,14 @@ class Engine:
     # ---------- triage and parallel execution ----------
     def queue_triage(self, ticket_id: str, failure_text: str):
         """Queue a ticket for triage resolution."""
-        self.state.setdefault("triage_queue", []).append({
-            "ticket_id": ticket_id,
-            "failure": failure_text,
-            "queued_at": time.time(),
-            "status": "pending"
-        })
+        self.state.setdefault("triage_queue", []).append(
+            {
+                "ticket_id": ticket_id,
+                "failure": failure_text,
+                "queued_at": time.time(),
+                "status": "pending",
+            }
+        )
         self.save()
 
     def get_triage_queue(self) -> list:
@@ -169,36 +196,46 @@ class Engine:
         # Lesson 1: the most-rejected step category gets a concrete instruction.
         if analysis["top_category"]:
             cat = analysis["top_category"]
-            lessons.append({
-                "category": cat,
-                "instruction": LESSON_INSTRUCTIONS.get(cat, f"Avoid repeating the '{cat}' failure pattern."),
-                "evidence": f"{analysis['total_rejections']} rejections; top category '{cat}'",
-            })
+            lessons.append(
+                {
+                    "category": cat,
+                    "instruction": LESSON_INSTRUCTIONS.get(
+                        cat, f"Avoid repeating the '{cat}' failure pattern."
+                    ),
+                    "evidence": f"{analysis['total_rejections']} rejections; top category '{cat}'",
+                }
+            )
         # Lesson 2: blocked tickets get a recovery instruction.
         if analysis["tickets"]["blocked"]:
-            lessons.append({
-                "category": "blocked",
-                "instruction": "A ticket was blocked. Do not give up: decompose it further, "
-                               "try a different approach, or prove the blocker with evidence.",
-                "evidence": f"blocked tickets: {analysis['tickets']['blocked']}",
-            })
+            lessons.append(
+                {
+                    "category": "blocked",
+                    "instruction": "A ticket was blocked. Do not give up: decompose it further, "
+                    "try a different approach, or prove the blocker with evidence.",
+                    "evidence": f"blocked tickets: {analysis['tickets']['blocked']}",
+                }
+            )
         # Lesson 3: loops and spirals get escalating interventions.
         loops = gates.detect_loops(events, threshold=2)
         for step, cat, count in loops:
-            lessons.append({
-                "category": f"loop:{cat}",
-                "instruction": f"Step '{step}' has been rejected for '{cat}' {count} times. "
-                               f"Change your approach entirely. Do not repeat the same strategy.",
-                "evidence": f"loop: {step}/{cat} x{count}",
-            })
+            lessons.append(
+                {
+                    "category": f"loop:{cat}",
+                    "instruction": f"Step '{step}' has been rejected for '{cat}' {count} times. "
+                    f"Change your approach entirely. Do not repeat the same strategy.",
+                    "evidence": f"loop: {step}/{cat} x{count}",
+                }
+            )
         spirals = gates.detect_spirals(events, threshold=2)
         for prefix, steps in spirals:
             level = len(steps)
-            lessons.append({
-                "category": "spiral",
-                "instruction": gates.spiral_intervention(level),
-                "evidence": f"spiral: {prefix} failed across {level} steps: {sorted(steps)}",
-            })
+            lessons.append(
+                {
+                    "category": "spiral",
+                    "instruction": gates.spiral_intervention(level),
+                    "evidence": f"spiral: {prefix} failed across {level} steps: {sorted(steps)}",
+                }
+            )
         # Triage-driven improvement: recurring failure diagnoses become lessons.
         for lesson in gates.triage_lessons(events):
             lessons.append(lesson)
@@ -206,30 +243,40 @@ class Engine:
         # Partial delivery: a ticket named files but only some were touched.
         partial = [e for e in events if e.get("kind") == "partial_delivery"]
         if partial:
-            lessons.append({
-                "category": "partial-delivery",
-                "instruction": "A ticket named multiple files but only some were touched. "
-                               "Deliver every file named in the ticket in one pass; partial "
-                               "delivery is rejected and the ticket is retried.",
-                "evidence": f"partial deliveries: {[e.get('ticket') for e in partial]}",
-            })
+            lessons.append(
+                {
+                    "category": "partial-delivery",
+                    "instruction": "A ticket named multiple files but only some were touched. "
+                    "Deliver every file named in the ticket in one pass; partial "
+                    "delivery is rejected and the ticket is retried.",
+                    "evidence": f"partial deliveries: {[e.get('ticket') for e in partial]}",
+                }
+            )
             self.log(f"partial-delivery lesson: {len(partial)} ticket(s) delivered partially")
         path = self.home / "lessons.jsonl"
-        path.write_text("\n".join(json.dumps(l) for l in lessons) + ("\n" if lessons else ""), encoding="utf-8")
+        path.write_text(
+            "\n".join(json.dumps(les) for les in lessons) + ("\n" if lessons else ""),
+            encoding="utf-8",
+        )
         # Success patterns: extract what worked from completed tickets.
         patterns = gates.extract_success_patterns(events)
         pattern_path = self.home / "patterns.jsonl"
-        pattern_path.write_text("\n".join(json.dumps(p) for p in patterns) + ("\n" if patterns else ""), encoding="utf-8")
+        pattern_path.write_text(
+            "\n".join(json.dumps(p) for p in patterns) + ("\n" if patterns else ""),
+            encoding="utf-8",
+        )
         # Signal analysis: detect hollow apologies (apology without fix).
         hollow = insight.hollow_apology(events)
         if hollow:
-            lessons.append({
-                "category": "hollow-apology",
-                "instruction": "You apologized but the same problem recurred. Apologies are not fixes. "
-                               "Change your approach, not your words. Prove the fix with evidence.",
-                "evidence": "apology signal followed by rejection in the same ticket",
-            })
-            path.write_text("\n".join(json.dumps(l) for l in lessons) + "\n", encoding="utf-8")
+            lessons.append(
+                {
+                    "category": "hollow-apology",
+                    "instruction": "You apologized but the same problem recurred. Apologies are not fixes. "
+                    "Change your approach, not your words. Prove the fix with evidence.",
+                    "evidence": "apology signal followed by rejection in the same ticket",
+                }
+            )
+            path.write_text("\n".join(json.dumps(les) for les in lessons) + "\n", encoding="utf-8")
             self.log("hollow-apology detected: apology without fix")
             print("hollow-apology detected: apology without fix", flush=True)
         # Choice ledger: track good/bad choices per category and escalate measures.
@@ -239,23 +286,36 @@ class Engine:
                 level = insight.escalation_level(counts["rejections"])
                 measure = insight.get_measure(cat, level)
                 if measure:
-                    lessons.append({
-                        "category": f"escalation:{cat}",
-                        "instruction": measure,
-                        "evidence": f"{cat}: {counts['rejections']} rejections, {counts['good']} good choices",
-                    })
-            path.write_text("\n".join(json.dumps(l) for l in lessons) + ("\n" if lessons else ""), encoding="utf-8")
+                    lessons.append(
+                        {
+                            "category": f"escalation:{cat}",
+                            "instruction": measure,
+                            "evidence": f"{cat}: {counts['rejections']} rejections, {counts['good']} good choices",
+                        }
+                    )
+            path.write_text(
+                "\n".join(json.dumps(les) for les in lessons) + ("\n" if lessons else ""),
+                encoding="utf-8",
+            )
         # Log audit: extract knowledge from verbose logs, then clear them.
         log_path = self.home / "aak.log"
-        knowledge, log_text = insight.extract_knowledge_from_log(log_path)
+        knowledge, _log_text = insight.extract_knowledge_from_log(log_path)
         if knowledge:
             knowledge_path = self.home / "knowledge.jsonl"
-            knowledge_path.write_text("\n".join(json.dumps(k) for k in knowledge) + "\n", encoding="utf-8")
+            knowledge_path.write_text(
+                "\n".join(json.dumps(k) for k in knowledge) + "\n", encoding="utf-8"
+            )
             # Clear the log after extraction (logs are verbose, temporary, wasteful).
             log_path.write_text("", encoding="utf-8")
-        self.event("postmortem", lessons=len(lessons), patterns=len(patterns),
-                   top_category=analysis["top_category"], total_rejections=analysis["total_rejections"],
-                   hollow_apology=hollow, knowledge_patterns=len(knowledge))
+        self.event(
+            "postmortem",
+            lessons=len(lessons),
+            patterns=len(patterns),
+            top_category=analysis["top_category"],
+            total_rejections=analysis["total_rejections"],
+            hollow_apology=hollow,
+            knowledge_patterns=len(knowledge),
+        )
         return analysis
 
     def init_repo(self):
@@ -313,14 +373,20 @@ class Engine:
     # ---------- one agent call ----------
     def prompt(self, skill, task, failure, ticket=None):
         parts = [(self.work_root / "AGENTS.md").read_text(encoding="utf-8")]
-        for name in ("standards", skill):
-            parts.append((self.work_root / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
+        parts.extend(
+            (self.work_root / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            for name in ("standards", skill)
+        )
         persona = self.cfg["agent"].get("persona")
         if persona:
             path = self.work_root / "personas" / f"{persona}.md"
             if not path.is_file():
-                available = ", ".join(sorted(p.stem for p in (self.work_root / "personas").glob("*.md")))
-                raise SystemExit(f"persona '{persona}' not found in personas/ (available: {available})")
+                available = ", ".join(
+                    sorted(p.stem for p in (self.work_root / "personas").glob("*.md"))
+                )
+                raise SystemExit(
+                    f"persona '{persona}' not found in personas/ (available: {available})"
+                )
             parts.append(path.read_text(encoding="utf-8"))
         tools = self.work_root / "docs" / "tools.md"
         if tools.exists():
@@ -340,30 +406,49 @@ class Engine:
                     parts.append(f"# STACK GUIDANCE ({stack})\n{guidance}")
         parts.append("# YOUR STEP\n" + task)
         if failure:
-            parts.append("# THE PREVIOUS ATTEMPT WAS REJECTED AND UNDONE\n" + failure[-6000:]
-                         + "\nFix the cause. Do not repeat the same approach.")
+            parts.append(
+                "# THE PREVIOUS ATTEMPT WAS REJECTED AND UNDONE\n"
+                + failure[-6000:]
+                + "\nFix the cause. Do not repeat the same approach."
+            )
+        # I/O efficiency guidance: prevent thrashing (repeated reads/writes with no progress).
+        parts.append(
+            "# I/O EFFICIENCY\n"
+            "Read each file once per step. Write each file once per step. "
+            "Do not re-read a file you have already read in this step. "
+            "Do not write the same file multiple times without making progress. "
+            "If you need to check a file, read it once and remember what you saw."
+        )
         lessons = self.lessons()
         if lessons:
             lines = ["# LESSONS FROM PAST RUNS (deterministic; derived from observed failures)"]
-            for l in lessons:
-                lines.append(f"- [{l['category']}] {l['instruction']}")
+            lines.extend(f"- [{les['category']}] {les['instruction']}" for les in lessons)
             parts.append("\n".join(lines))
         # Success patterns: surface what worked for similar tickets.
         patterns = self.success_patterns()
         if patterns and ticket:
-            tid = ticket.get("id", "")
             domain = gates.detect_domain(ticket)
-            relevant = [p for p in patterns if domain and gates.detect_domain({"goal": p["ticket"]}) == domain]
+            relevant = [
+                p
+                for p in patterns
+                if domain and gates.detect_domain({"goal": p["ticket"]}) == domain
+            ]
             if relevant:
                 lines = ["# SUCCESS PATTERNS (what worked for similar tickets)"]
                 for p in relevant[:3]:  # top 3 patterns
-                    lines.append(f"- {p['ticket']}: completed in {p['steps']} steps with {p['rejections']} rejections "
-                                 f"using skills: {', '.join(p['skills'])}")
+                    lines.append(
+                        f"- {p['ticket']}: completed in {p['steps']} steps with {p['rejections']} rejections "
+                        f"using skills: {', '.join(p['skills'])}"
+                    )
                 parts.append("\n".join(lines))
         # Knowledge from log audit: patterns extracted from verbose logs.
         knowledge_path = self.home / "knowledge.jsonl"
         if knowledge_path.exists():
-            knowledge = [json.loads(line) for line in knowledge_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            knowledge = [
+                json.loads(line)
+                for line in knowledge_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
             if knowledge:
                 lines = ["# KNOWLEDGE FROM LOG AUDIT (patterns extracted from past runs)"]
                 for k in knowledge[:5]:  # top 5 patterns
@@ -392,28 +477,50 @@ class Engine:
         agent = self.cfg["agent"]
         cmd = agent["interactive_cmd" if interactive else "cmd"]
         if not cmd:
-            raise SystemExit("Set [agent] cmd and interactive_cmd in aak.toml first (see README.md).")
-        if interactive and not any(k in a for a in cmd for k in ("{prompt}", "{prompt_file}", "{short}")):
-            raise SystemExit("interactive_cmd needs a {prompt}, {prompt_file} or {short} placeholder.")
+            raise SystemExit(
+                "Set [agent] cmd and interactive_cmd in aak.toml first (see README.md)."
+            )
+        if interactive and not any(
+            k in a for a in cmd for k in ("{prompt}", "{prompt_file}", "{short}")
+        ):
+            raise SystemExit(
+                "interactive_cmd needs a {prompt}, {prompt_file} or {short} placeholder."
+            )
         short = f"Read the file {prompt_file} and do exactly what it says."
-        argv = [a.replace("{prompt_file}", str(prompt_file)).replace("{prompt}", text).replace("{short}", short)
-                for a in cmd]
+        argv = [
+            a.replace("{prompt_file}", str(prompt_file))
+            .replace("{prompt}", text)
+            .replace("{short}", short)
+            for a in cmd
+        ]
         piped = not interactive and argv == cmd
         payload = json.dumps({"message": text}) + "\n" if agent.get("json_pipe") else text
         argv[0] = shutil.which(argv[0]) or argv[0]  # finds .cmd shims on Windows
         # Dynamic timeout: caller may scale by ticket complexity; fall back to config.
         effective_timeout = timeout if timeout is not None else agent.get("timeout_seconds", 3600)
         try:
-            result = subprocess.run(argv, cwd=self.work_root, timeout=None if interactive else effective_timeout,
-                           input=payload if piped else None, text=True, encoding="utf-8",
-                           stdin=None if interactive or piped else subprocess.DEVNULL,
-                           capture_output=True)
+            result = subprocess.run(
+                argv,
+                cwd=self.work_root,
+                timeout=None if interactive else effective_timeout,
+                input=payload if piped else None,
+                text=True,
+                encoding="utf-8",
+                stdin=None if interactive or piped else subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
+            )
             # Scan agent output for signals (apology, frustration)
             if result.stdout or result.stderr:
                 output_text = (result.stdout or "") + (result.stderr or "")
                 signals = insight.scan_signals(output_text)
                 for sig in signals:
-                    self.event("signal", signal=sig["kind"], evidence=sig["evidence"], step=step_name or "?")
+                    self.event(
+                        "signal",
+                        signal=sig["kind"],
+                        evidence=sig["evidence"],
+                        step=step_name or "?",
+                    )
         except subprocess.TimeoutExpired as err:
             raise Reject("The agent ran out of time. Do less per step.") from err
         except FileNotFoundError as err:
@@ -428,13 +535,22 @@ class Engine:
         # Dynamic timeout: scale by ticket complexity when a ticket is attached.
         timeout = None
         if ticket:
-            timeout = scheduler.dynamic_timeout(ticket, self.cfg["agent"].get("timeout_seconds", 3600))
+            timeout = scheduler.dynamic_timeout(
+                ticket, self.cfg["agent"].get("timeout_seconds", 3600)
+            )
+        # I/O thrashing detection: track file digests across attempts to detect oscillation.
+        digest_history: dict[str, list[str]] = {}  # file -> [digest_at_attempt_1, digest_at_attempt_2, ...]
         for n in range(1, limit + 1):
             self.log(f"{name}: attempt {n}/{limit}")
             before = self.protected_snapshot()
             try:
                 use = "diagnose" if failure and n == limit and skill == "implement" else skill
-                self.call_agent(self.prompt(use, task, failure, ticket), interactive, step_name=name, timeout=timeout)
+                self.call_agent(
+                    self.prompt(use, task, failure, ticket),
+                    interactive,
+                    step_name=name,
+                    timeout=timeout,
+                )
                 if self.head() != base:
                     git(self.work_root, "reset", "-q", "--soft", base)
                 after = {f: digest(self.work_root / f) for f in before}
@@ -445,6 +561,27 @@ class Engine:
                 new_protected = [f for f in changed if matches(f, ALWAYS_PROTECTED)]
                 if new_protected:
                     raise Reject(f"Files added in protected places: {new_protected}")
+
+                # Track file digests for I/O thrashing detection.
+                for f in changed:
+                    path = self.work_root / f
+                    if path.exists():
+                        d = digest(path)
+                        digest_history.setdefault(f, []).append(d)
+
+                # Detect oscillation: same file written multiple times with no net progress.
+                thrash_files = []
+                for f, digests in digest_history.items():
+                    if len(digests) >= 2 and digests[-1] in digests[:-1]:
+                        thrash_files.append(f)
+
+                if thrash_files:
+                    self.event("io_thrash_detected", step=name, files=thrash_files, attempt=n)
+                    failure += (
+                        f"\n\nI/O THRASHING DETECTED: files {thrash_files} were written multiple times "
+                        f"without progress. Stop re-writing the same files. Make progress before retrying."
+                    )
+
                 gates.claims(self.work_root, base)
                 check(base, changed)
                 self.event("step_passed", step=name, skill=skill, attempts=n)
@@ -453,20 +590,30 @@ class Engine:
                 failure = str(e)
                 self.log(f"{name}: rejected: {failure.splitlines()[0]}")
                 category = gates.categorize_rejection(failure)
-                self.event("step_rejected", step=name, skill=skill, attempt=n,
-                           category=category, reason=failure.splitlines()[0])
+                self.event(
+                    "step_rejected",
+                    step=name,
+                    skill=skill,
+                    attempt=n,
+                    category=category,
+                    reason=failure.splitlines()[0],
+                )
                 (self.home / f"{name}-{n}.log").write_text(failure, encoding="utf-8")
-                
+
                 # Deterministic triage: classify and diagnose the failure
                 enforcement = self.cfg.get("enforcement", {})
                 if enforcement.get("triage", True):
                     diagnosis = triage.diagnose_failure(failure)
                     # Record the diagnosis as an event: recurring diagnoses become
                     # persistent lessons (gates.triage_lessons) in future runs.
-                    self.event("triage", step=name,
-                               failure_type=getattr(diagnosis.failure_type, "value",
-                                                    str(diagnosis.failure_type)),
-                               cause=diagnosis.likely_cause or "")
+                    self.event(
+                        "triage",
+                        step=name,
+                        failure_type=getattr(
+                            diagnosis.failure_type, "value", str(diagnosis.failure_type)
+                        ),
+                        cause=diagnosis.likely_cause or "",
+                    )
                     hypothesis = triage.generate_fix_hypothesis(diagnosis)
                     triage_text = triage.format_sub_loop_guidance(diagnosis, hypothesis)
                     triage_text += "\n\n" + triage.format_diagnosis(diagnosis)
@@ -478,11 +625,13 @@ class Engine:
                 loops = gates.detect_loops(self.read_events(), threshold=2)
                 loop_hit = any(step == name and cat == category for step, cat, _ in loops)
                 if loop_hit:
-                    failure += (f"\n\nLOOP DETECTED: this step has been rejected for '{category}' "
-                                f"multiple times. Change your approach entirely. Do not repeat "
-                                f"the same strategy. If you cannot make progress, write a proof "
-                                f"of what is blocking you.")
-                
+                    failure += (
+                        f"\n\nLOOP DETECTED: this step has been rejected for '{category}' "
+                        f"multiple times. Change your approach entirely. Do not repeat "
+                        f"the same strategy. If you cannot make progress, write a proof "
+                        f"of what is blocking you."
+                    )
+
                 # Quality dimension checks: detect failures across performance, output quality,
                 # context efficiency, edge cases, memory, and other dimensions.
                 if enforcement.get("quality_checks", True):
@@ -503,8 +652,10 @@ class Engine:
         if name in self.state["done"]:
             return
         if not self.attempt_step(name, skill, task, check, **kw):
-            raise SystemExit(f"Planning stage '{name}' failed every attempt. See logs in {self.home}. "
-                             "Nothing later can be built on it.")
+            raise SystemExit(
+                f"Planning stage '{name}' failed every attempt. See logs in {self.home}. "
+                "Nothing later can be built on it."
+            )
         self.commit(f"aak: {name}")
         self.state["done"].append(name)
         self.save()
@@ -513,41 +664,66 @@ class Engine:
         def gate(_base, changed):
             gates.only_changed(changed, rel, f"The {name} step")
             check(self.root)
+
         self.stage(name, skill, task, gate, **kw)
 
     def grill(self, interview=False):
         """Run the grill stage. Autonomous by default; interview mode is opt-in."""
         docs = ["docs/intake.md", "docs/glossary.md", "docs/adr/**"]
         if interview:
-            task = ("Read docs/idea.md, then interview the human as the skill says. Write docs/intake.md as answers "
-                    "arrive. Finish only when the human confirms; then exit.")
+            task = (
+                "Read docs/idea.md, then interview the human as the skill says. Write docs/intake.md as answers "
+                "arrive. Finish only when the human confirms; then exit."
+            )
             self.docs_stage("grill", "grill", task, docs, gates.intake, interactive=True, tries=2)
         else:
-            task = ("Read docs/idea.md and write docs/intake.md autonomously. Take the conservative, "
-                    "reversible choice for each gap and list every one under '## Assumptions'. "
-                    "The human will review after completion, not during.")
+            task = (
+                "Read docs/idea.md and write docs/intake.md autonomously. Take the conservative, "
+                "reversible choice for each gap and list every one under '## Assumptions'. "
+                "The human will review after completion, not during."
+            )
             self.docs_stage("grill", "grill", task, docs, gates.intake)
 
     def plan(self):
-        self.docs_stage("research", "research", "Read docs/intake.md. Write docs/research.md. If the intake names "
-                        "reference software you may inspect, follow skills/reverse-engineer/SKILL.md.",
-                        ["docs/research.md", "docs/evidence/**"], gates.research)
-        self.docs_stage("spec", "spec", "Write docs/spec.md from docs/intake.md and docs/research.md.",
-                        ["docs/spec.md", "docs/glossary.md"], gates.requirement_ids)
+        self.docs_stage(
+            "research",
+            "research",
+            "Read docs/intake.md. Write docs/research.md. If the intake names "
+            "reference software you may inspect, follow skills/reverse-engineer/SKILL.md.",
+            ["docs/research.md", "docs/evidence/**"],
+            gates.research,
+        )
+        self.docs_stage(
+            "spec",
+            "spec",
+            "Write docs/spec.md from docs/intake.md and docs/research.md.",
+            ["docs/spec.md", "docs/glossary.md"],
+            gates.requirement_ids,
+        )
 
         def design_ok(root):
             gates.sections(root, "docs/design.md", gates.DESIGN)
 
-        self.docs_stage("design", "codebase-design", "Write docs/design.md for every requirement in docs/spec.md.",
-                        ["docs/design.md", "docs/adr/**", "docs/glossary.md"], design_ok)
+        self.docs_stage(
+            "design",
+            "codebase-design",
+            "Write docs/design.md for every requirement in docs/spec.md.",
+            ["docs/design.md", "docs/adr/**", "docs/glossary.md"],
+            design_ok,
+        )
 
         def scaffold_ok(_base, _changed):
             config = gates.load_gates(self.root)
             gates.run_gates(self.root, config)
             gates.canaries(self.root, config)
 
-        self.stage("scaffold", "scaffold", "Create the project skeleton in docs/design.md and aak.gates.toml. "
-                   "Every gate must pass now and must fail on its canary.", scaffold_ok)
+        self.stage(
+            "scaffold",
+            "scaffold",
+            "Create the project skeleton in docs/design.md and aak.gates.toml. "
+            "Every gate must pass now and must fail on its canary.",
+            scaffold_ok,
+        )
         config = gates.load_gates(self.root)
         self.state["protected"] = ["aak.gates.toml", ".gitignore", *config.get("protected", [])]
         self.save()
@@ -555,18 +731,28 @@ class Engine:
         def tickets_ok(root):
             gates.load_tickets(root)
 
-        self.docs_stage("tickets", "tickets", "Write docs/tickets.json covering every requirement in docs/spec.md.",
-                        ["docs/tickets.json"], tickets_ok)
+        self.docs_stage(
+            "tickets",
+            "tickets",
+            "Write docs/tickets.json covering every requirement in docs/spec.md.",
+            ["docs/tickets.json"],
+            tickets_ok,
+        )
 
         if self.cfg.get("planning", {}).get("escalate", True):
+
             def escalate_ok(root):
                 gates.escalations(root)
 
-            self.docs_stage("escalate", "be-delusional",
-                            "Read docs/tickets.json and skills/be-delusional/SKILL.md. For each ticket, write "
-                            "docs/escalations.json: an order-of-magnitude escalation of the goal with a concrete "
-                            "target, a hard invariant and a proof bar. Change nothing else.",
-                            ["docs/escalations.json"], escalate_ok)
+            self.docs_stage(
+                "escalate",
+                "be-delusional",
+                "Read docs/tickets.json and skills/be-delusional/SKILL.md. For each ticket, write "
+                "docs/escalations.json: an order-of-magnitude escalation of the goal with a concrete "
+                "target, a hard invariant and a proof bar. Change nothing else.",
+                ["docs/escalations.json"],
+                escalate_ok,
+            )
 
     # ---------- building ----------
     def locked_ok(self):
@@ -596,22 +782,33 @@ class Engine:
         start = self.head()
         self.set_current(tid, start)
         config = gates.load_gates(self.work_root)
-        brief = "\n".join(f"{k}: {ticket[k]}" for k in ("id", "title", "goal", "requirements", "files", "tests", "test_cmd"))
+        brief = "\n".join(
+            f"{k}: {ticket[k]}"
+            for k in ("id", "title", "goal", "requirements", "files", "tests", "test_cmd")
+        )
         esc = self.escalated(tid)
         if esc:
-            brief += (f"\nescalated_target: {esc['target']}\ninvariant: {esc['invariant']}\n"
-                      f"proof: {esc['proof']}")
+            brief += (
+                f"\nescalated_target: {esc['target']}\ninvariant: {esc['invariant']}\n"
+                f"proof: {esc['proof']}"
+            )
 
         # Think-harder: a gated analysis step before any code. A lazy model skips
         # analysis; this forces a written plan and validates it deterministically.
         if self.cfg.get("enforcement", {}).get("think", True):
+
             def think_ok(_base, changed):
                 gates.only_changed(changed, [f"docs/think/{tid}.md"], "The think step")
                 gates.think_plan(self.work_root, tid)
 
-            if not self.attempt_step(f"{tid}-think", "think",
-                                     "Read the ticket brief below. Write docs/think/" + tid + ".md analysing the "
-                                     "ticket BEFORE writing any code. Change nothing else.\n" + brief, think_ok, ticket=ticket):
+            if not self.attempt_step(
+                f"{tid}-think",
+                "think",
+                "Read the ticket brief below. Write docs/think/" + tid + ".md analysing the "
+                "ticket BEFORE writing any code. Change nothing else.\n" + brief,
+                think_ok,
+                ticket=ticket,
+            ):
                 self.reset(start)
                 return False
             self.commit(f"{tid}: think plan")
@@ -623,9 +820,14 @@ class Engine:
             gates.hygiene(self.work_root, base)
             code, out = sh(ticket["test_cmd"], self.work_root)
             if code == 0:
-                raise Reject("The new tests pass before any implementation, so they prove nothing:\n" + out[-2000:])
+                raise Reject(
+                    "The new tests pass before any implementation, so they prove nothing:\n"
+                    + out[-2000:]
+                )
 
-        if not self.attempt_step(f"{tid}-test", "tdd", "Write ONLY the failing tests.\n" + brief, red, ticket=ticket):
+        if not self.attempt_step(
+            f"{tid}-test", "tdd", "Write ONLY the failing tests.\n" + brief, red, ticket=ticket
+        ):
             return False
         self.commit(f"{tid}: failing tests")
         tests = self.changed(start)
@@ -636,8 +838,11 @@ class Engine:
             # Decision framework enforcement: catch stubs, laziness, and structural issues early
             enforcement = self.cfg.get("enforcement", {})
             if enforcement.get("decision_framework", True):
-                code_text = "\n".join((self.work_root / f).read_text(encoding="utf-8", errors="replace")
-                                      for f in changed if (self.work_root / f).is_file())
+                code_text = "\n".join(
+                    (self.work_root / f).read_text(encoding="utf-8", errors="replace")
+                    for f in changed
+                    if (self.work_root / f).is_file()
+                )
                 gates.enforce_decision_framework(self.work_root, ticket, code_text)
             for _ in range(2):  # twice: a result that changes between runs is a defect
                 code, out = sh(ticket["test_cmd"], self.work_root)
@@ -646,15 +851,20 @@ class Engine:
                 # Success verification: ensure the pass is real, not vacuous
                 enforcement = self.cfg.get("enforcement", {})
                 if enforcement.get("triage", True):
-                    test_code = "\n".join((self.work_root / f).read_text(encoding="utf-8", errors="replace")
-                                         for f in ticket.get("tests", []) if (self.work_root / f).is_file())
+                    test_code = "\n".join(
+                        (self.work_root / f).read_text(encoding="utf-8", errors="replace")
+                        for f in ticket.get("tests", [])
+                        if (self.work_root / f).is_file()
+                    )
                     is_real, reason = triage.verify_success(test_code, out)
                     if not is_real:
                         raise Reject(f"Test pass is vacuous: {reason}")
             gates.run_gates(self.work_root, config)
             self.locked_ok()
             if self.changed(base) != changed:
-                raise Reject("Running the gates changed tracked or new files; add build output to .gitignore")
+                raise Reject(
+                    "Running the gates changed tracked or new files; add build output to .gitignore"
+                )
             # Fast happy path: deterministic gates first (above), then the optional
             # Aegis scan and OpenCodifier decision. Incremental: only changed files.
             # Dynamic skipping: nothing changed -> nothing to scan or decide.
@@ -662,12 +872,17 @@ class Engine:
             if enforcement.get("aegis", True):
                 findings, scanned = gates.aegis_scan_incremental(self.work_root, changed)
                 if findings:
-                    raise Reject("Aegis found bad patterns in the changed files:\n" + "\n".join(findings))
+                    raise Reject(
+                        "Aegis found bad patterns in the changed files:\n" + "\n".join(findings)
+                    )
                 if scanned:
                     self.state.setdefault("decisions", {})[tid] = {"aegis_scanned": scanned}
             if enforcement.get("opencodifier", True):
-                code_text = "\n".join((self.work_root / f).read_text(encoding="utf-8", errors="replace")
-                                      for f in changed if (self.work_root / f).is_file())
+                code_text = "\n".join(
+                    (self.work_root / f).read_text(encoding="utf-8", errors="replace")
+                    for f in changed
+                    if (self.work_root / f).is_file()
+                )
                 stub = gates.opencodifier_stub_check(self.work_root, code_text)
                 if stub:
                     # OpenCodifier is a model, not a deterministic gate. The built-in
@@ -678,17 +893,27 @@ class Engine:
                     is_stub, conf = stub
                     self.state.setdefault("decisions", {})[tid] = {
                         **self.state.get("decisions", {}).get(tid, {}),
-                        "opencodifier_stub": is_stub, "opencodifier_stub_confidence": round(conf, 2)}
+                        "opencodifier_stub": is_stub,
+                        "opencodifier_stub_confidence": round(conf, 2),
+                    }
                     if is_stub and conf >= 0.6 and enforcement.get("stub_gate", False):
-                        raise Reject(f"OpenCodifier rates this implementation as a stub (confidence {conf:.2f}); "
-                                     f"it ignores its inputs. Implement it for real.")
+                        raise Reject(
+                            f"OpenCodifier rates this implementation as a stub (confidence {conf:.2f}); "
+                            f"it ignores its inputs. Implement it for real."
+                        )
 
         for round_no in range(1, self.cfg.get("review_rounds", 2) + 1):
             extra = ""
             verdict = self.home / f"{tid}-review.txt"
             if round_no > 1:
                 extra = "\nFix these review findings:\n" + verdict.read_text(encoding="utf-8")
-            if not self.attempt_step(f"{tid}-impl", "implement", "Make the locked tests pass.\n" + brief + extra, green, ticket=ticket):
+            if not self.attempt_step(
+                f"{tid}-impl",
+                "implement",
+                "Make the locked tests pass.\n" + brief + extra,
+                green,
+                ticket=ticket,
+            ):
                 self.reset(start)
                 return False
             self.commit(f"{tid}: implementation {round_no}")
@@ -700,8 +925,10 @@ class Engine:
             diff_text = git(self.work_root, "diff", start, "HEAD")
             risk = gates.opencodifier_risk_rating(self.work_root, diff_text)
             if risk and risk[0] in ("high", "critical") and risk[1] >= 0.6:
-                findings += (f"\n\nOpenCodifier rates this change as {risk[0]} risk "
-                             f"(confidence {risk[1]:.2f}). Address the risk before merging.")
+                findings += (
+                    f"\n\nOpenCodifier rates this change as {risk[0]} risk "
+                    f"(confidence {risk[1]:.2f}). Address the risk before merging."
+                )
         else:
             self.log(f"{tid}: review findings remain open")
             self.state["tickets"].setdefault(tid, {})["open_review"] = findings[:2000]
@@ -714,7 +941,9 @@ class Engine:
             self.event("premature_done", ticket=tid)
             self.reset(start)
             return False
-        self.state["locked"].update({f: digest(self.work_root / f) for f in tests if (self.work_root / f).exists()})
+        self.state["locked"].update(
+            {f: digest(self.work_root / f) for f in tests if (self.work_root / f).exists()}
+        )
         return True
 
     def verify_ticket_done(self, ticket, start):
@@ -734,7 +963,9 @@ class Engine:
         # Partial-delivery: if the ticket names multiple files, all must be touched.
         if len(named) > 1 and len(touched) < len(named):
             missing = named - touched
-            self.log(f"{ticket['id']}: verify failed: partial delivery; missing files: {sorted(missing)}")
+            self.log(
+                f"{ticket['id']}: verify failed: partial delivery; missing files: {sorted(missing)}"
+            )
             self.event("partial_delivery", ticket=ticket["id"], missing=sorted(missing))
             return False
         # 3. The think plan must exist if the think step was required.
@@ -759,9 +990,13 @@ class Engine:
             found["text"] = None if lines[-1] == "VERDICT: PASS" else text
             report.unlink()
 
-        task = (f"Review `git diff {start} HEAD` for {ticket['id']}: {ticket['goal']}. Write "
-                f"docs/reviews/{ticket['id']}.md. Change nothing else.")
-        if not self.attempt_step(f"{ticket['id']}-review", "code-review", task, verdict_ok, tries=2, ticket=ticket):
+        task = (
+            f"Review `git diff {start} HEAD` for {ticket['id']}: {ticket['goal']}. Write "
+            f"docs/reviews/{ticket['id']}.md. Change nothing else."
+        )
+        if not self.attempt_step(
+            f"{ticket['id']}-review", "code-review", task, verdict_ok, tries=2, ticket=ticket
+        ):
             return None if self.cfg.get("allow_unreviewed") else "The reviewer produced no verdict."
         return found["text"]
 
@@ -778,7 +1013,9 @@ class Engine:
             kept = [t for t in new if not (t["id"].startswith(tid) and t["id"] != tid)]
             strip = [{k: v for k, v in t.items() if k != "depends"} for t in old]
             if [{k: v for k, v in t.items() if k != "depends"} for t in kept] != strip:
-                raise Reject(f"Replace only {tid} with {tid}a, {tid}b, ...; keep every other ticket (only 'depends' may change)")
+                raise Reject(
+                    f"Replace only {tid} with {tid}a, {tid}b, ...; keep every other ticket (only 'depends' may change)"
+                )
             if len(new) - len(kept) < 2:
                 raise Reject("Make at least two smaller tickets")
 
@@ -827,8 +1064,11 @@ class Engine:
             # Find the first phase with pending (not done, not blocked) tickets.
             current_phase = None
             for phase, phase_tickets in phases:
-                pending_in_phase = [t for t in phase_tickets
-                                    if status.get(t["id"], {}).get("status") not in ("done", "blocked")]
+                pending_in_phase = [
+                    t
+                    for t in phase_tickets
+                    if status.get(t["id"], {}).get("status") not in ("done", "blocked")
+                ]
                 if pending_in_phase:
                     current_phase = phase
                     break
@@ -843,10 +1083,16 @@ class Engine:
 
             if parallel_enabled and len(wave) > 1:
                 # Parallel execution: run conflict-free tickets concurrently.
-                self.log(f"Phase {current_phase}: running {len(wave)} tickets in parallel "
-                         f"({len(wave_groups)} conflict-free groups)")
-                self.event("parallel_wave", phase=current_phase, tickets=[t["id"] for t in wave],
-                           groups=len(wave_groups))
+                self.log(
+                    f"Phase {current_phase}: running {len(wave)} tickets in parallel "
+                    f"({len(wave_groups)} conflict-free groups)"
+                )
+                self.event(
+                    "parallel_wave",
+                    phase=current_phase,
+                    tickets=[t["id"] for t in wave],
+                    groups=len(wave_groups),
+                )
                 if not self._build_wave_parallel(wave, wave_groups, tickets, status, max_retries):
                     # Refused (e.g. dirty worktree): fall back to sequential for this wave.
                     for ticket in wave:
@@ -983,11 +1229,17 @@ class Engine:
 
             def audit_ok(_base, changed, before=before):
                 gates.only_changed(changed, ["docs/tickets.json"], "The audit step")
-                if changed and gates.load_tickets(self.root)[:len(before)] != before:
+                if changed and gates.load_tickets(self.root)[: len(before)] != before:
                     raise Reject("Only append new tickets; do not edit existing ones")
 
-            ok = self.attempt_step("audit", "audit", "Audit the project against docs/spec.md and docs/design.md. "
-                                   "Append tickets for real defects, or change nothing.", audit_ok, tries=2)
+            ok = self.attempt_step(
+                "audit",
+                "audit",
+                "Audit the project against docs/spec.md and docs/design.md. "
+                "Append tickets for real defects, or change nothing.",
+                audit_ok,
+                tries=2,
+            )
             self.state["audits"] += 1
             added = ok and len(gates.load_tickets(self.root)) > len(before)
             if added:
@@ -1003,88 +1255,81 @@ class Engine:
         if not feedback_path.exists():
             self.log("No feedback file found; skipping feedback processing")
             return
-        
+
         try:
             feedback_lines = feedback_path.read_text(encoding="utf-8").splitlines()
             feedback_items = [json.loads(line) for line in feedback_lines if line.strip()]
         except (json.JSONDecodeError, OSError) as e:
             self.log(f"Could not parse feedback file: {e}")
             return
-        
+
         if not feedback_items:
             self.log("Feedback file is empty; nothing to process")
             return
-        
+
         self.log(f"Processing {len(feedback_items)} feedback items")
-        
+
         # Process each feedback item
         for item in feedback_items:
             if item.get("resolution"):  # Already processed
                 continue
-            
+
             category = item.get("category", "unknown")
             description = item.get("description", "")
-            ticket_id = item.get("ticket")
-            
+
             self.log(f"Processing feedback: [{category}] {description[:100]}")
-            
+
             # For now, just log the feedback. Full implementation would:
             # 1. Create a ticket for the feedback
             # 2. Build the ticket
             # 3. Mark the feedback as resolved
             # This is a placeholder for the full feedback loop.
-        
+
         self.log("Feedback processing complete (placeholder implementation)")
 
     def reflect(self):
-        """Analyze the run's events and feedback to extract lessons."""
+        """Analyze the run's events to extract lessons."""
         self.log("Running reflection analysis")
-        
+
         # Load events
         events = self.read_events()
         if not events:
             self.log("No events found; skipping reflection")
             return
-        
-        # Load feedback if it exists
-        feedback_path = self.root / "docs" / "feedback.jsonl"
-        feedback_items = []
-        if feedback_path.exists():
-            try:
-                feedback_lines = feedback_path.read_text(encoding="utf-8").splitlines()
-                feedback_items = [json.loads(line) for line in feedback_lines if line.strip()]
-            except (json.JSONDecodeError, OSError):
-                pass
-        
+
         # Analyze patterns
         analysis = gates.postmortem_analysis(events)
-        
+
         # Write reflections to the project (not the worktree)
         reflections_path = self.project / "docs" / "reflections.jsonl"
         reflections = []
-        
+
         # Reflection 1: Most-rejected step category
         if analysis["top_category"]:
-            reflections.append({
-                "timestamp": time.time(),
-                "run_id": str(self.head())[:8],
-                "category": analysis["top_category"],
-                "root_cause": f"Step category '{analysis['top_category']}' was rejected {analysis['total_rejections']} times",
-                "prevention": f"Review and improve the skill or gate for '{analysis['top_category']}' rejections",
-                "system_change": f"Update skills or gates related to '{analysis['top_category']}'"
-            })
-        
+            reflections.append(
+                {
+                    "timestamp": time.time(),
+                    "run_id": str(self.head())[:8],
+                    "category": analysis["top_category"],
+                    "root_cause": f"Step category '{analysis['top_category']}' was rejected {analysis['total_rejections']} times",
+                    "prevention": f"Review and improve the skill or gate for '{analysis['top_category']}' rejections",
+                    "system_change": f"Update skills or gates related to '{analysis['top_category']}'",
+                }
+            )
+
         # Reflection 2: Hotspots
         for name, count in analysis["hotspots"][:3]:
-            reflections.append({
-                "timestamp": time.time(),
-                "run_id": str(self.head())[:8],
-                "category": "hotspot",
-                "root_cause": f"{name} was rejected {count} times",
-                "prevention": f"Investigate why {name} keeps failing",
-                "system_change": f"Review {name} for improvements"
-            })
-        
+            reflections.append(
+                {
+                    "timestamp": time.time(),
+                    "run_id": str(self.head())[:8],
+                    "category": "hotspot",
+                    "root_cause": f"{name} was rejected {count} times",
+                    "prevention": f"Investigate why {name} keeps failing",
+                    "system_change": f"Review {name} for improvements",
+                }
+            )
+
         # Write reflections
         if reflections:
             with reflections_path.open("w", encoding="utf-8") as f:
@@ -1102,7 +1347,9 @@ class Engine:
         except RuntimeError as e:
             self.log(f"work kept on branch {branch} in {self.root}: {str(e).strip()}")
             return
-        self.log(f"work fast-forwarded into {git(self.project, 'rev-parse', '--abbrev-ref', 'HEAD').strip()}")
+        self.log(
+            f"work fast-forwarded into {git(self.project, 'rev-parse', '--abbrev-ref', 'HEAD').strip()}"
+        )
 
     def report(self):
         """Written by code from what the driver observed. The model never writes status."""
@@ -1117,10 +1364,19 @@ class Engine:
         except Reject as e:
             final = "FAIL\n\n```\n" + str(e)[-3000:] + "\n```"
         git(self.root, "checkout", "-q", "--", ".")
-        rows = [f"| {t['id']} | {t['title']} | {', '.join(t['requirements'])} | "
-                f"{status.get(t['id'], {}).get('status', 'not started')} |" for t in tickets]
-        unmet = [r for r in gates.requirement_ids(self.root)
-                 if any(r in t["requirements"] and status.get(t["id"], {}).get("status") != "done" for t in tickets)]
+        rows = [
+            f"| {t['id']} | {t['title']} | {', '.join(t['requirements'])} | "
+            f"{status.get(t['id'], {}).get('status', 'not started')} |"
+            for t in tickets
+        ]
+        unmet = [
+            r
+            for r in gates.requirement_ids(self.root)
+            if any(
+                r in t["requirements"] and status.get(t["id"], {}).get("status") != "done"
+                for t in tickets
+            )
+        ]
         opened = [f"- {k}: {v['open_review']!r}" for k, v in status.items() if v.get("open_review")]
         # Decisions and scans the driver recorded (Aegis, OpenCodifier).
         decisions = self.state.get("decisions", {})
@@ -1129,57 +1385,98 @@ class Engine:
         amortyx = gates.amortyx_audit_summary(self.root)
         amortyx_lines = []
         if amortyx:
-            amortyx_lines.append(f"- Token sinks audited over 7d: {amortyx.get('total_requests', 0)} requests, "
-                                 f"{amortyx.get('total_baseline_input_tokens', 0)} baseline input tokens, "
-                                 f"{amortyx.get('total_input_tokens_saved', 0)} saved by routing.")
-            for s in amortyx.get("top_sinks", []):
-                amortyx_lines.append(f"  - {s['model']}: {s['saved']} tokens saved over {s['requests']} requests")
+            amortyx_lines.append(
+                f"- Token sinks audited over 7d: {amortyx.get('total_requests', 0)} requests, "
+                f"{amortyx.get('total_baseline_input_tokens', 0)} baseline input tokens, "
+                f"{amortyx.get('total_input_tokens_saved', 0)} saved by routing."
+            )
+            amortyx_lines.extend(
+                f"  - {s['model']}: {s['saved']} tokens saved over {s['requests']} requests"
+                for s in amortyx.get("top_sinks", [])
+            )
         # Post-mortem: deterministic analysis of this run's events.
         analysis = gates.postmortem_analysis(self.read_events())
-        pm_lines = [f"- Total rejections: {analysis['total_rejections']}",
-                    f"- Top failure category: {analysis['top_category'] or 'none'}",
-                    f"- Tickets done: {len(analysis['tickets']['done'])}, blocked: {len(analysis['tickets']['blocked'])}, "
-                    f"split: {len(analysis['tickets']['split'])}",
-                    f"- Completion score: {analysis['completion_score']}, scope score: {analysis['scope_score']}"]
+        pm_lines = [
+            f"- Total rejections: {analysis['total_rejections']}",
+            f"- Top failure category: {analysis['top_category'] or 'none'}",
+            (
+                f"- Tickets done: {len(analysis['tickets']['done'])}, blocked: {len(analysis['tickets']['blocked'])}, "
+                f"split: {len(analysis['tickets']['split'])}"
+            ),
+            f"- Completion score: {analysis['completion_score']}, scope score: {analysis['scope_score']}",
+        ]
         for name, count in analysis["hotspots"][:5]:
             pm_lines.append(f"- Hotspot: {name} rejected {count} times")
         triage_counts = gates.triage_summary(self.read_events())
         if triage_counts:
-            pm_lines.append("- Triage diagnoses: "
-                            + ", ".join(f"{k} x{v}" for k, v in sorted(triage_counts.items())))
+            pm_lines.append(
+                "- Triage diagnoses: "
+                + ", ".join(f"{k} x{v}" for k, v in sorted(triage_counts.items()))
+            )
         # Triage fix-effectiveness: did the suggested fixes actually work?
         effectiveness = gates.triage_effectiveness(self.read_events())
         if effectiveness:
             parts = []
             for ft, stats in sorted(effectiveness.items()):
                 if stats["diagnosed"]:
-                    parts.append(f"{ft}: {stats['resolved']}/{stats['diagnosed']} resolved"
-                                 + (f", {stats['ineffective']} ineffective" if stats["ineffective"] else ""))
+                    parts.append(
+                        f"{ft}: {stats['resolved']}/{stats['diagnosed']} resolved"
+                        + (f", {stats['ineffective']} ineffective" if stats["ineffective"] else "")
+                    )
             if parts:
                 pm_lines.append("- Triage fix effectiveness: " + "; ".join(parts))
         # Cache observability: how much repeated work the content-digest cache saved.
         cache_stats = cache.stats()
         if cache_stats["hits"] or cache_stats["misses"]:
             h, m = cache_stats["hits"], cache_stats["misses"]
-            cache_line = (f"- Cache: {h} hit{'' if h == 1 else 's'}, {m} miss{'' if m == 1 else 'es'} "
-                          f"(Aegis scans, OpenCodifier decisions)")
+            cache_line = (
+                f"- Cache: {h} hit{'' if h == 1 else 's'}, {m} miss{'' if m == 1 else 'es'} "
+                f"(Aegis scans, OpenCodifier decisions)"
+            )
             pm_lines.append(cache_line)
             self.log(cache_line[2:])  # also to the run log, not just REPORT.md
         # Partial-delivery detection: tickets that named multiple files but only touched some.
         if analysis["partial_deliveries"]:
             pm_lines.append(f"- Partial deliveries detected: {len(analysis['partial_deliveries'])}")
-            for pd in analysis["partial_deliveries"][:5]:
-                pm_lines.append(f"  - {pd['ticket']}: missing {pd['missing']}")
-        text = ["# AAK report", "", f"Commit checked: `{self.head()}`", f"All gates and canaries: {final}", "",
-                "| Ticket | Title | Requirements | Status |", "|---|---|---|---|", *rows, "",
-                f"Requirements with unfinished tickets: {', '.join(unmet) or 'none'}", "",
-                "## Open review findings", *(opened or ["none"]), "",
-                "## Driver decisions and scans", *(decision_lines or ["none"]), "",
-                "## Token optimization (Amortyx)", *(amortyx_lines or ["Amortyx not available; routing optimization not measured."]),
-                "", "## Post-mortem (deterministic, from observed events)", *pm_lines, "", "## Not established by this report",
+            pm_lines.extend(
+                f"  - {pd['ticket']}: missing {pd['missing']}"
+                for pd in analysis["partial_deliveries"][:5]
+            )
+        text = [
+            "# AAK report",
+            "",
+            f"Commit checked: `{self.head()}`",
+            f"All gates and canaries: {final}",
+            "",
+            "| Ticket | Title | Requirements | Status |",
+            "|---|---|---|---|",
+            *rows,
+            "",
+            f"Requirements with unfinished tickets: {', '.join(unmet) or 'none'}",
+            "",
+            "## Open review findings",
+            *(opened or ["none"]),
+            "",
+            "## Driver decisions and scans",
+            *(decision_lines or ["none"]),
+            "",
+            "## Token optimization (Amortyx)",
+            *(amortyx_lines or ["Amortyx not available; routing optimization not measured."]),
+            "",
+            "## Post-mortem (deterministic, from observed events)",
+            *pm_lines,
+            "",
+            "## Not established by this report",
+            (
                 "- The same model wrote the tests and the code, in separate sessions. Passing tests do not prove a "
-                "requirement is met.", "- Looks, usability, performance and security were not verified unless a gate "
-                "above checks them.", "- Read docs/intake.md 'Assumptions' for decisions nobody confirmed."]
+                "requirement is met."
+            ),
+            (
+                "- Looks, usability, performance and security were not verified unless a gate "
+                "above checks them."
+            ),
+            "- Read docs/intake.md 'Assumptions' for decisions nobody confirmed.",
+        ]
         (self.root / "REPORT.md").write_text("\n".join(text) + "\n", encoding="utf-8")
         self.commit("aak: report")
         if final == "PASS":

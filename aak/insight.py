@@ -4,14 +4,19 @@ This module detects patterns in agent behavior and user interaction, then
 extracts structured knowledge that feeds back into the system's guidance.
 All detection is deterministic (regex, counting, correlation) — no model opinions.
 """
+
 import re
 from collections import defaultdict
 
 # ---------- Signal detection (frustration, apology) ----------
 # Explicit frustration signals: all-caps bursts, repeated punctuation, explicit phrases.
 # Conservative to avoid false positives on normal agent output.
-APOLOGY = re.compile(r"\b(sorry|apologize|apologise|apologies|my bad|i made a mistake|i was wrong)\b", re.I)
-FRUSTRATION_PHRASES = re.compile(r"\b(i told you|stop|useless|broken|this is wrong|why are you)\b", re.I)
+APOLOGY = re.compile(
+    r"\b(sorry|apologize|apologise|apologies|my bad|i made a mistake|i was wrong)\b", re.IGNORECASE
+)
+FRUSTRATION_PHRASES = re.compile(
+    r"\b(i told you|stop|useless|broken|this is wrong|why are you)\b", re.IGNORECASE
+)
 REPEATED_PUNCT = re.compile(r"[!?]{3,}")
 
 
@@ -26,18 +31,21 @@ def caps_ratio(text):
 
 def scan_signals(text):
     """Deterministic signal scan over agent output. Returns list of signal dicts.
-    
+
     Signals:
     - apology: agent apologized (may indicate awareness of mistake)
     - frustration: user/agent frustration (caps, punctuation, explicit phrases)
     """
     signals = []
-    if APOLOGY.search(text):
-        signals.append({"kind": "apology", "evidence": APOLOGY.search(text).group(0)})
-    if FRUSTRATION_PHRASES.search(text):
-        signals.append({"kind": "frustration", "evidence": FRUSTRATION_PHRASES.search(text).group(0)})
-    if REPEATED_PUNCT.search(text):
-        signals.append({"kind": "frustration", "evidence": REPEATED_PUNCT.search(text).group(0)})
+    m = APOLOGY.search(text)
+    if m is not None:
+        signals.append({"kind": "apology", "evidence": m.group(0)})
+    m = FRUSTRATION_PHRASES.search(text)
+    if m is not None:
+        signals.append({"kind": "frustration", "evidence": m.group(0)})
+    m = REPEATED_PUNCT.search(text)
+    if m is not None:
+        signals.append({"kind": "frustration", "evidence": m.group(0)})
     if caps_ratio(text) > 0.3:
         signals.append({"kind": "frustration", "evidence": f"caps_ratio={caps_ratio(text):.2f}"})
     return signals
@@ -45,10 +53,10 @@ def scan_signals(text):
 
 def hollow_apology(events):
     """Detect apology followed by rejection in the same category.
-    
+
     An apology is only useful if it leads to a fix. If the agent apologizes
     but the same problem recurs, the apology was hollow.
-    
+
     Returns True if hollow apology detected.
     """
     last_apology_category = None
@@ -57,9 +65,7 @@ def hollow_apology(events):
             # Apology detected; remember the step for correlation
             last_apology_category = e.get("step", "?").rsplit("-", 1)[0]
         elif e.get("kind") == "step_rejected" and last_apology_category:
-            # Rejection after apology: check if same category
-            category = e.get("category", "?")
-            # If the rejection is in the same ticket, it's hollow
+            # Rejection after apology: check if same ticket
             step = e.get("step", "?")
             ticket = step.rsplit("-", 1)[0]
             if ticket == last_apology_category:
@@ -67,14 +73,82 @@ def hollow_apology(events):
     return False
 
 
+# ---------- I/O thrashing detection ----------
+# Local models frequently re-read the same file or thrash a file with repeated
+# writes, burning tokens and making zero progress. These patterns detect that
+# from agent output text.
+
+_FILE_PATH = re.compile(r"\b[\w./-]+\.(?:py|md|json|toml|yml|yaml|txt|rs|js|ts)\b")
+_FILE_ACCESS_VERB = re.compile(
+    r"\b(?:read|write|check|look|open|load|modify|update|change|edit|inspect|examine)\b",
+    re.IGNORECASE,
+)
+_REPETITION_PHRASE = re.compile(
+    r"\b(?:again|re-read|once more|still|yet|another time|one more time)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_io_thrash(output_text):
+    """Detect I/O thrashing patterns in agent output.
+
+    Returns a list of signal dicts with kind='io-thrash' and evidence.
+    """
+    signals = []
+
+    # Count file mentions with access verbs
+    file_mentions: defaultdict[str, int] = defaultdict(int)
+    file_evidence: defaultdict[str, list[str]] = defaultdict(list)
+    lines = output_text.splitlines()
+    for line in lines:
+        if _FILE_ACCESS_VERB.search(line):
+            for match in _FILE_PATH.finditer(line):
+                file_mentions[match.group(0)] += 1
+                if len(file_evidence[match.group(0)]) < 2:  # Keep first 2 examples
+                    file_evidence[match.group(0)].append(line.strip()[:100])
+
+    # Flag files mentioned 3+ times
+    for file, count in sorted(file_mentions.items(), key=lambda x: -x[1]):
+        if count >= 3:
+            evidence = f"file '{file}' mentioned {count} times"
+            if file_evidence[file]:
+                evidence += f" (e.g., '{file_evidence[file][0]}')"
+            signals.append({
+                "kind": "io-thrash",
+                "evidence": evidence,
+            })
+
+    # Detect explicit repetition phrases
+    repetition_matches = _REPETITION_PHRASE.findall(output_text)
+    if len(repetition_matches) >= 3:
+        signals.append({
+            "kind": "io-thrash",
+            "evidence": f"repetition phrases detected {len(repetition_matches)} times: {', '.join(repetition_matches[:3])}",
+        })
+
+    return signals
+
+
+def detect_io_thrash_pattern(events):
+    """Detect io-thrash patterns across events.
+
+    Returns True if io-thrash was detected in multiple attempts.
+    """
+    thrash_count = 0
+    for e in events:
+        if e.get("kind") == "signal" and e.get("signal") == "io-thrash":
+            thrash_count += 1
+    return thrash_count >= 2  # Thrashing in 2+ attempts
+
+
 # ---------- Choice ledger (good/bad choices) ----------
 def choice_ledger(events):
     """Track per-category rejection counts and first-attempt passes.
-    
+
     Returns {category: {"rejections": N, "good": M}}.
     A "good" choice is a step that passed on the first attempt.
     """
-    ledger = defaultdict(lambda: {"rejections": 0, "good": 0})
+    ledger: defaultdict[str, dict[str, int]] = defaultdict(lambda: {"rejections": 0, "good": 0})
     for e in events:
         if e.get("kind") == "step_rejected":
             cat = e.get("category", "?")
@@ -91,7 +165,7 @@ def choice_ledger(events):
 
 def escalation_level(count):
     """Map rejection count to escalation level (1, 2, or 3).
-    
+
     Level 1: normal lesson (1-2 rejections)
     Level 2: stronger measure (3-4 rejections)
     Level 3: structural adjustment (5+ rejections)
@@ -135,6 +209,11 @@ MEASURES = {
         "Claims keep appearing. Prove with evidence (test output, gate results), not adjectives.",
         "CLAIMS ARE FORBIDDEN. Status is established by running gates, not by prose.",
     ],
+    "io-thrash": [
+        "You are re-reading or re-writing the same files multiple times without progress. Stop. Read each file once. Write each file once. Make progress before retrying.",
+        "I/O thrashing detected: you keep accessing the same files without making progress. Plan your changes before writing. Do not retry the same approach.",
+        "I/O THRASHING IS A CRITICAL FAILURE. You are burning tokens with no progress. Stop. Write a proof of what is blocking you. Do not retry.",
+    ],
 }
 
 
@@ -159,13 +238,13 @@ def normalize_error(line):
 
 def audit_log(log_text):
     """Extract knowledge from a verbose log: recurring error signatures.
-    
+
     Returns list of knowledge dicts: [{"signature": str, "count": int}].
     Only error-ish lines are analyzed (error, fail, reject, exception, traceback).
     """
-    sigs = defaultdict(int)
+    sigs: defaultdict[str, int] = defaultdict(int)
     for line in log_text.splitlines():
-        if not re.search(r"(error|fail|reject|exception|traceback)", line, re.I):
+        if not re.search(r"(error|fail|reject|exception|traceback)", line, re.IGNORECASE):
             continue
         sig = normalize_error(line)
         sigs[sig] += 1
@@ -175,7 +254,7 @@ def audit_log(log_text):
 
 def extract_knowledge_from_log(log_path):
     """Read a log file, extract knowledge patterns, return (knowledge_list, log_text).
-    
+
     The caller is responsible for clearing the log after extraction.
     """
     if not log_path.exists():

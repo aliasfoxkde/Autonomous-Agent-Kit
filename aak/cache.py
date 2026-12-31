@@ -6,11 +6,11 @@ file contents or request payload), so unchanged inputs reuse the stored result
 and changed inputs recompute. Every cache error degrades to a miss: the cache
 is an optimization, never a correctness dependency.
 """
+
 import hashlib
 import json
 
 from .core import state_dir
-
 
 # Process-wide hit/miss counters. The engine is one process per run, so the
 # report can surface how much work the cache saved.

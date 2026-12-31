@@ -4,6 +4,7 @@ Deterministic checks first (size, format, blank detection, dominant colors),
 then OCR via tesseract when available. No model opinions: every result is
 a measured fact about the pixels. Degrades gracefully when tools are absent.
 """
+
 import pathlib
 import shutil
 import struct
@@ -32,13 +33,27 @@ def image_size(path: pathlib.Path) -> tuple[int, int] | None:
                 i += 1
                 continue
             marker = data[i + 1]
-            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
-                h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            if marker in (
+                0xC0,
+                0xC1,
+                0xC2,
+                0xC3,
+                0xC5,
+                0xC6,
+                0xC7,
+                0xC9,
+                0xCA,
+                0xCB,
+                0xCD,
+                0xCE,
+                0xCF,
+            ):
+                h, w = struct.unpack(">HH", data[i + 5 : i + 9])
                 return (w, h)
             if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
                 i += 2
                 continue
-            length = struct.unpack(">H", data[i + 2:i + 4])[0]
+            length = struct.unpack(">H", data[i + 2 : i + 4])[0]
             i += 2 + length
         return None
     return None
@@ -65,10 +80,10 @@ def is_blank(path: pathlib.Path, threshold: int = 2) -> bool:
     idat = b""
     i = 8
     while i < len(data):
-        length = struct.unpack(">I", data[i:i + 4])[0]
-        ctype = data[i + 4:i + 8]
+        length = struct.unpack(">I", data[i : i + 4])[0]
+        ctype = data[i + 4 : i + 8]
         if ctype == b"IDAT":
-            idat += data[i + 8:i + 8 + length]
+            idat += data[i + 8 : i + 8 + length]
         i += 12 + length
         if ctype == b"IEND":
             break
@@ -99,10 +114,10 @@ def dominant_colors(path: pathlib.Path, n: int = 5) -> list[str]:
     idat = b""
     i = 8
     while i < len(data):
-        length = struct.unpack(">I", data[i:i + 4])[0]
-        ctype = data[i + 4:i + 8]
+        length = struct.unpack(">I", data[i : i + 4])[0]
+        ctype = data[i + 4 : i + 8]
         if ctype == b"IDAT":
-            idat += data[i + 8:i + 8 + length]
+            idat += data[i + 8 : i + 8 + length]
         i += 12 + length
         if ctype == b"IEND":
             break
@@ -130,9 +145,15 @@ def ocr_text(path: pathlib.Path, timeout: int = 60) -> str | None:
     if not ocr_available():
         return None
     try:
-        r = subprocess.run(["tesseract", str(path), "-"],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, check=False)
+        r = subprocess.run(
+            ["tesseract", str(path), "-"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return None
     except OSError:

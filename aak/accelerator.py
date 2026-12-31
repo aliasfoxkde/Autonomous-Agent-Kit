@@ -9,12 +9,18 @@ so callers fall back to the pure-Python implementations in ``gates``,
 The Rust side returns JSON strings that must be freed with
 ``aak_accelerator_free``; this module frees them after parsing.
 """
+
 import ctypes
 import json
 import pathlib
-from typing import Optional
 
-_LIB_PATH = pathlib.Path(__file__).resolve().parent.parent / "rust-accelerator" / "target" / "release" / "libaak_accelerator.so"
+_LIB_PATH = (
+    pathlib.Path(__file__).resolve().parent.parent
+    / "rust-accelerator"
+    / "target"
+    / "release"
+    / "libaak_accelerator.so"
+)
 
 _LIB = None
 if _LIB_PATH.exists():
@@ -26,7 +32,7 @@ if _LIB_PATH.exists():
         _LIB = None
 
 
-def _call_json(fn_name: str, *args) -> Optional[str]:
+def _call_json(fn_name: str, *args) -> str | None:
     """Call a Rust JSON-returning function; free and return the result."""
     if _LIB is None:
         return None
@@ -39,12 +45,13 @@ def _call_json(fn_name: str, *args) -> Optional[str]:
     if not raw:
         return None
     try:
-        return ctypes.cast(raw, ctypes.c_char_p).value.decode("utf-8")
+        decoded = ctypes.cast(raw, ctypes.c_char_p).value
+        return decoded.decode("utf-8") if decoded is not None else None
     finally:
         _LIB.aak_accelerator_free(raw)
 
 
-def _call_bool(fn_name: str, text: str) -> Optional[bool]:
+def _call_bool(fn_name: str, text: str) -> bool | None:
     if _LIB is None:
         return None
     fn = getattr(_LIB, fn_name, None)
@@ -56,7 +63,7 @@ def _call_bool(fn_name: str, text: str) -> Optional[bool]:
     return bool(fn(data, len(data)))
 
 
-def detect_stubs_rust(code: str) -> Optional[list]:
+def detect_stubs_rust(code: str) -> list | None:
     """Stub violations from Rust as [{'line': int, 'description': str}]; None if unavailable."""
     data = code.encode("utf-8")
     raw = _call_json("aak_detect_stubs_json", data, len(data))
@@ -68,7 +75,7 @@ def detect_stubs_rust(code: str) -> Optional[list]:
         return None
 
 
-def detect_laziness_rust(code: str) -> Optional[list]:
+def detect_laziness_rust(code: str) -> list | None:
     """Laziness violations from Rust; None if unavailable."""
     data = code.encode("utf-8")
     raw = _call_json("aak_detect_laziness_json", data, len(data))
@@ -80,17 +87,19 @@ def detect_laziness_rust(code: str) -> Optional[list]:
         return None
 
 
-def detect_apology_rust(text: str) -> Optional[bool]:
+def detect_apology_rust(text: str) -> bool | None:
     """Apology signal from Rust; None if unavailable."""
     return _call_bool("aak_detect_apology", text)
 
 
-def detect_frustration_rust(text: str) -> Optional[bool]:
+def detect_frustration_rust(text: str) -> bool | None:
     """Frustration signal from Rust; None if unavailable."""
     return _call_bool("aak_detect_frustration", text)
 
 
-def atomicity_score_rust(files_count: int, requirements_count: int, goal_words: int, complexity: str) -> Optional[float]:
+def atomicity_score_rust(
+    files_count: int, requirements_count: int, goal_words: int, complexity: str
+) -> float | None:
     """Atomicity score from Rust; None if unavailable."""
     if _LIB is None:
         return None

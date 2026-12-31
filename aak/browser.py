@@ -11,6 +11,7 @@ This module uses the CLI fetch interface for one-off extraction and can
 start a CDP server for more complex automation. Degrades gracefully when
 lightpanda is absent.
 """
+
 import pathlib
 import shutil
 import subprocess
@@ -29,9 +30,15 @@ def fetch_markdown(url: str, timeout: int = 30) -> str | None:
     if not browser_available():
         return None
     try:
-        r = subprocess.run(["lightpanda", "fetch", "--dump", "markdown", url],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, check=False)
+        r = subprocess.run(
+            ["lightpanda", "fetch", "--dump", "markdown", url],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return None
     except OSError:
@@ -49,9 +56,15 @@ def fetch_html(url: str, timeout: int = 30) -> str | None:
     if not browser_available():
         return None
     try:
-        r = subprocess.run(["lightpanda", "fetch", "--dump", "html", url],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, check=False)
+        r = subprocess.run(
+            ["lightpanda", "fetch", "--dump", "html", url],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return None
     except OSError:
@@ -69,9 +82,15 @@ def fetch_json(url: str, timeout: int = 30) -> str | None:
     if not browser_available():
         return None
     try:
-        r = subprocess.run(["lightpanda", "fetch", "--json", url],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, check=False)
+        r = subprocess.run(
+            ["lightpanda", "fetch", "--json", url],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return None
     except OSError:
@@ -90,8 +109,12 @@ def serve_cdp(port: int = 9222, host: str = "127.0.0.1") -> subprocess.Popen | N
     if not browser_available():
         return None
     try:
-        p = subprocess.Popen(["lightpanda", "serve", "--host", host, "--port", str(port)],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.Popen(
+            ["lightpanda", "serve", "--host", host, "--port", str(port)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
     except OSError:
         return None
     return p
@@ -107,8 +130,12 @@ def fetch_png(url: str, out_path: pathlib.Path, timeout: int = 30) -> bool:
     if not browser_available():
         return False
     try:
-        r = subprocess.run(["lightpanda", "fetch", "--dump", "png", url],
-                           capture_output=True, timeout=timeout, check=False)
+        r = subprocess.run(
+            ["lightpanda", "fetch", "--dump", "png", url],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return False
     except OSError:

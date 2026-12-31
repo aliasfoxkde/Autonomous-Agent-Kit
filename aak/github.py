@@ -9,6 +9,7 @@ Every operation is deterministic and safe by construction:
 The module is used by the engine after a successful build and by the CLI
 for manual operations. It never asks a model for permission.
 """
+
 import json
 import pathlib
 import re
@@ -27,8 +28,16 @@ SOURCE_EXT = (".py", ".rs", ".js", ".ts", ".go", ".java", ".c", ".cpp", ".h")
 def _git(root, *args):
     """Run git; return (exit_code, stdout). Never raises."""
     try:
-        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=120, check=False)
+        r = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            check=False,
+        )
     except (subprocess.TimeoutExpired, OSError):
         return 124, ""
     return r.returncode, r.stdout + r.stderr
@@ -62,6 +71,7 @@ def _gh_json(*args, cwd="."):
 
 # ---------- repo ----------
 
+
 def ensure_repo(root: pathlib.Path, name: str | None = None, private: bool = True) -> str | None:
     """Create a GitHub repo if none exists; return the repo slug (owner/name)."""
     if not gh_available():
@@ -72,8 +82,15 @@ def ensure_repo(root: pathlib.Path, name: str | None = None, private: bool = Tru
         if m:
             return f"{m.group(1)}/{m.group(2)}"
     slug = name or root.name
-    args = ["repo", "create", slug, "--" + ("private" if private else "public"),
-            "--source=.", "--push", "--remote=origin"]
+    args = [
+        "repo",
+        "create",
+        slug,
+        "--" + ("private" if private else "public"),
+        "--source=.",
+        "--push",
+        "--remote=origin",
+    ]
     code, _ = _gh(*args, cwd=str(root))
     if code != 0:
         return None
@@ -86,6 +103,7 @@ def ensure_repo(root: pathlib.Path, name: str | None = None, private: bool = Tru
 
 
 # ---------- branch safety ----------
+
 
 def branch_has_unmerged_work(root: pathlib.Path, branch: str, base: str = "main") -> bool:
     """True when the branch has commits not reachable from base."""
@@ -113,16 +131,21 @@ def safe_delete_remote_branch(root: pathlib.Path, branch: str, slug: str) -> tup
         return False, "gh not available"
     if branch in PROTECTED:
         return False, f"refusing to delete protected branch {branch}"
-    prs = _gh_json("pr", "list", "--head", branch, "--state", "open", "--json", "number", cwd=str(root))
+    prs = _gh_json(
+        "pr", "list", "--head", branch, "--state", "open", "--json", "number", cwd=str(root)
+    )
     if prs is not None and len(prs) > 0:
         return False, f"branch {branch} has an open PR; close it first"
-    code, out = _gh("api", f"repos/{slug}/git/refs/heads/{branch}", "--method", "DELETE", cwd=str(root))
+    code, out = _gh(
+        "api", f"repos/{slug}/git/refs/heads/{branch}", "--method", "DELETE", cwd=str(root)
+    )
     if code != 0:
         return False, out.strip()
     return True, f"deleted remote branch {branch}"
 
 
 # ---------- PR lifecycle ----------
+
 
 def close_pr(root: pathlib.Path, number: int, reason: str = "superseded") -> tuple[bool, str]:
     """Close a PR with a comment explaining why."""
@@ -134,7 +157,9 @@ def close_pr(root: pathlib.Path, number: int, reason: str = "superseded") -> tup
     return True, f"closed PR #{number}"
 
 
-def create_pr(root: pathlib.Path, title: str, body: str, base: str = "main", draft: bool = False) -> int | None:
+def create_pr(
+    root: pathlib.Path, title: str, body: str, base: str = "main", draft: bool = False
+) -> int | None:
     """Create a PR from the current branch; return the PR number or None."""
     if not gh_available():
         return None
@@ -160,6 +185,7 @@ def merge_pr(root: pathlib.Path, number: int, method: str = "squash") -> tuple[b
 
 # ---------- merge gate / babysit (adapted from TStack's PR workflow insights) ----------
 
+
 def pr_status(root: pathlib.Path, number: int) -> dict | None:
     """Fetch PR state: checks, reviews, mergeability. Returns None on failure.
 
@@ -168,8 +194,14 @@ def pr_status(root: pathlib.Path, number: int) -> dict | None:
     """
     if not gh_available():
         return None
-    pr = _gh_json("pr", "view", str(number), "--json",
-                  "state,isDraft,mergeable,reviewDecision,statusCheckRollup", cwd=str(root))
+    pr = _gh_json(
+        "pr",
+        "view",
+        str(number),
+        "--json",
+        "state,isDraft,mergeable,reviewDecision,statusCheckRollup",
+        cwd=str(root),
+    )
     if not pr:
         return None
     checks = []
@@ -227,8 +259,7 @@ def merge_gate(root: pathlib.Path, number: int) -> tuple[bool, list[str]]:
     return (not reasons), reasons
 
 
-def babysit_pr(root: pathlib.Path, number: int, interval: int = 60,
-               timeout: int = 3600) -> int:
+def babysit_pr(root: pathlib.Path, number: int, interval: int = 60, timeout: int = 3600) -> int:
     """Watch a PR until the merge gate passes or action is needed. Exit codes:
 
     0 = ready to merge (gate passed)
@@ -245,7 +276,7 @@ def babysit_pr(root: pathlib.Path, number: int, interval: int = 60,
         return 2
     deadline = time.time() + timeout
     while time.time() < deadline:
-        ready, reasons = merge_gate(root, number)
+        ready, _reasons = merge_gate(root, number)
         if ready:
             return 0
         # Distinguish "needs action" from "still waiting".
@@ -262,12 +293,23 @@ def babysit_pr(root: pathlib.Path, number: int, interval: int = 60,
 
 # ---------- cleanup ----------
 
+
 def cleanup_merged_branches(root: pathlib.Path, slug: str, base: str = "main") -> list[str]:
     """Delete local and remote branches whose PRs are merged. Returns actions taken."""
-    actions = []
+    actions: list[str] = []
     if not gh_available():
         return actions
-    prs = _gh_json("pr", "list", "--state", "merged", "--limit", "100", "--json", "headRefName,number", cwd=str(root))
+    prs = _gh_json(
+        "pr",
+        "list",
+        "--state",
+        "merged",
+        "--limit",
+        "100",
+        "--json",
+        "headRefName,number",
+        cwd=str(root),
+    )
     if not prs:
         return actions
     for pr in prs:
@@ -285,10 +327,20 @@ def cleanup_merged_branches(root: pathlib.Path, slug: str, base: str = "main") -
 
 def cleanup_stale_prs(root: pathlib.Path, days: int = 30) -> list[str]:
     """Close PRs that have been open for more than `days` with no activity."""
-    actions = []
+    actions: list[str] = []
     if not gh_available():
         return actions
-    prs = _gh_json("pr", "list", "--state", "open", "--limit", "100", "--json", "number,createdAt,updatedAt", cwd=str(root))
+    prs = _gh_json(
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "100",
+        "--json",
+        "number,createdAt,updatedAt",
+        cwd=str(root),
+    )
     if not prs:
         return actions
     cutoff = time.time() - days * 86400
@@ -307,7 +359,10 @@ def cleanup_stale_prs(root: pathlib.Path, days: int = 30) -> list[str]:
 
 # ---------- extraction / cherry-pick ----------
 
-def extract_commits(root: pathlib.Path, since: str | None = None, path: str | None = None) -> list[dict]:
+
+def extract_commits(
+    root: pathlib.Path, since: str | None = None, path: str | None = None
+) -> list[dict]:
     """Extract commit metadata from the repo. Returns list of {hash, subject, date, files}."""
     args = ["log", "--format=%H%x00%s%x00%aI"]
     if since:
@@ -361,6 +416,7 @@ def resolve_conflicts_easy(root: pathlib.Path) -> tuple[bool, str]:
 
 
 # ---------- release ----------
+
 
 def changelog_section(root: pathlib.Path, tag: str) -> str | None:
     """Extract the version section from CHANGELOG.md for a tag. Returns None if absent.
@@ -441,6 +497,7 @@ def next_tag(root: pathlib.Path) -> str:
 
 # ---------- engine integration ----------
 
+
 def post_build_github(root: pathlib.Path, engine) -> list[str]:
     """Run GitHub automation after a successful build. Returns actions taken.
 
@@ -448,7 +505,7 @@ def post_build_github(root: pathlib.Path, engine) -> list[str]:
     Every step is logged and safe. Never force-pushes. Never deletes unmerged work.
     Only operates when the repo already has a github.com remote (never auto-creates).
     """
-    actions = []
+    actions: list[str] = []
     # Safety: only operate on repos that already have a GitHub remote.
     code, out = _git(root, "remote", "get-url", "origin")
     if code != 0 or not out.strip():
@@ -480,9 +537,21 @@ def post_build_github(root: pathlib.Path, engine) -> list[str]:
     # Create PR if none open for this branch
     code, branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
     if code == 0 and branch.strip() not in ("main", "master", "HEAD"):
-        prs = _gh_json("pr", "list", "--head", branch.strip(), "--state", "open", "--json", "number", cwd=str(root))
+        prs = _gh_json(
+            "pr",
+            "list",
+            "--head",
+            branch.strip(),
+            "--state",
+            "open",
+            "--json",
+            "number",
+            cwd=str(root),
+        )
         if not prs:
-            pr_num = create_pr(root, f"Build: {branch.strip()}", "Automated build by AAK.", draft=False)
+            pr_num = create_pr(
+                root, f"Build: {branch.strip()}", "Automated build by AAK.", draft=False
+            )
             if pr_num:
                 actions.append(f"created PR #{pr_num}")
 

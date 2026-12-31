@@ -8,6 +8,7 @@ definitions themselves, not actual violations.
 
 Exit 0 if clean, 1 if violations found.
 """
+
 import pathlib
 import sys
 
@@ -17,13 +18,13 @@ from aak import gates
 # Files that define the gate patterns or contain guidance text.
 # These are skipped for stub/TODO and claims checks (meta-code false positives).
 META_FILES = {
-    "aak/gates.py",       # defines STUBS, SKIPS, SUPPRESSIONS, CLAIMS regexes
-    "aak/decision.py",    # defines STUB_PATTERNS, LAZINESS_PATTERNS, guidance text
-    "aak/insight.py",     # defines MEASURES (guidance text)
-    "aak/engine.py",      # contains prompt text and measure references
+    "aak/gates.py",  # defines STUBS, SKIPS, SUPPRESSIONS, CLAIMS regexes
+    "aak/decision.py",  # defines STUB_PATTERNS, LAZINESS_PATTERNS, guidance text
+    "aak/insight.py",  # defines MEASURES (guidance text)
+    "aak/engine.py",  # contains prompt text and measure references
     "rust-accelerator/src/lib.rs",  # defines Rust patterns, test fixtures
-    "selftest.py",        # test fixtures with intentional stubs
-    "dogfood.py",         # this script: references pattern names in its own logic
+    "selftest.py",  # test fixtures with intentional stubs
+    "dogfood.py",  # this script: references pattern names in its own logic
     # redteam/ is meta-code: attack fixtures and defense patch anchors that
     # embed the gate regexes and forbidden tokens on purpose.
     "redteam/harness.py",
@@ -33,8 +34,18 @@ META_FILES = {
     "redteam/run.py",
 }
 
-# Directories to skip entirely.
-SKIP_DIRS = {".git", "__pycache__", "target", ".aak", ".aak-worktree", "node_modules"}
+# Directories to skip entirely. tests/ holds unit tests whose fixtures
+# intentionally embed stub patterns, skip markers, and adversarial strings to
+# exercise the gates (same meta-code rationale as selftest.py and redteam/).
+SKIP_DIRS = {
+    ".git",
+    "__pycache__",
+    "target",
+    ".aak",
+    ".aak-worktree",
+    "node_modules",
+    "tests",
+}
 
 # Extensions to skip (docs, data files).
 SKIP_EXT = {".md", ".txt", ".json", ".lock", ".toml", ".yml", ".yaml"}

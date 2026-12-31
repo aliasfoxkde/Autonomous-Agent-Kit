@@ -11,6 +11,7 @@ return data. No I/O, no state. split_phase_files is the one derived-artifact
 writer: it serialises each phase to a file so the engine and `aak plan` can
 inspect the phase structure without re-deriving it.
 """
+
 import json
 import os
 
@@ -30,13 +31,15 @@ def phase_groups(tickets):
     Tickets without a phase field default to phase 0. Within each phase,
     tickets are sorted by (priority, id) so the most important run first.
     """
-    groups = {}
+    groups: dict[int, list] = {}
     for t in tickets:
         groups.setdefault(t.get("phase", 0), []).append(t)
     result = []
     for phase in sorted(groups):
-        tickets_in_phase = sorted(groups[phase],
-                                  key=lambda t: (_PRIORITY_ORDER.get(t.get("priority", "P2"), 1), t.get("id", "")))
+        tickets_in_phase = sorted(
+            groups[phase],
+            key=lambda t: (_PRIORITY_ORDER.get(t.get("priority", "P2"), 1), t.get("id", "")),
+        )
         result.append((phase, tickets_in_phase))
     return result
 
@@ -48,10 +51,13 @@ def ready_tickets(tickets, done, in_progress=None):
     `in_progress`: set of ticket ids currently being built (excluded from ready).
     """
     in_progress = in_progress or set()
-    return [t for t in tickets
-            if t.get("id") not in done
-            and t.get("id") not in in_progress
-            and set(t.get("depends", [])) <= done]
+    return [
+        t
+        for t in tickets
+        if t.get("id") not in done
+        and t.get("id") not in in_progress
+        and set(t.get("depends", [])) <= done
+    ]
 
 
 def conflict_free_groups(tickets):
@@ -66,13 +72,14 @@ def conflict_free_groups(tickets):
 
     Returns a list of groups (each group is a list of tickets).
     """
-    sorted_tickets = sorted(tickets,
-                            key=lambda t: (_PRIORITY_ORDER.get(t.get("priority", "P2"), 1), t.get("id", "")))
-    groups = []  # list of (files_set, [tickets])
+    sorted_tickets = sorted(
+        tickets, key=lambda t: (_PRIORITY_ORDER.get(t.get("priority", "P2"), 1), t.get("id", ""))
+    )
+    groups: list[tuple[set, list]] = []  # list of (files_set, [tickets])
     for t in sorted_tickets:
         t_files = set(t.get("files", []))
         placed = False
-        for i, (g_files, g_tickets) in enumerate(groups):
+        for g_files, g_tickets in groups:
             if not (t_files & g_files):
                 g_files.update(t_files)
                 g_tickets.append(t)
@@ -138,7 +145,7 @@ def schedule_wave(tickets, done, cfg):
     # Parallel: partition into conflict-free groups, then take up to max_parallel.
     groups = conflict_free_groups(ready)
     limit = max_parallel(ready, cfg)
-    wave = []
+    wave: list = []
     wave_groups = []
     for group in groups:
         if len(wave) >= limit:

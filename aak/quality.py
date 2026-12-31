@@ -16,18 +16,17 @@ Every dimension is deterministic — no model opinions. The loop:
   because it resets the tree after a rejection, so applied fixes would be wiped.
 - ``apply=True``: run the full fix loop with real validation. The CLI uses this.
 """
+
 import ast
 import json
 import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
-from typing import Optional
 
 # Directories never scanned for source files.
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", "dist", "build"}
@@ -37,6 +36,7 @@ _DOC_EXTS = (".md", ".txt")
 
 class Dimension(Enum):
     """Quality dimensions the system can detect and improve."""
+
     PERFORMANCE = "performance"
     OUTPUT_QUALITY = "output_quality"
     CONTEXT_EFFICIENCY = "context_efficiency"
@@ -52,6 +52,7 @@ class Dimension(Enum):
 @dataclass
 class Failure:
     """A detected failure in a quality dimension."""
+
     dimension: Dimension
     category: str
     severity: str  # "critical", "high", "medium", "low"
@@ -60,13 +61,14 @@ class Failure:
     timestamp: float = field(default_factory=time.time)
 
     @property
-    def file(self) -> Optional[str]:
+    def file(self) -> str | None:
         return self.evidence.get("file")
 
 
 @dataclass
 class Reflection:
     """Root cause analysis of a failure."""
+
     failure: Failure
     root_cause: str
     contributing_factors: list[str] = field(default_factory=list)
@@ -83,6 +85,7 @@ class Fix:
     metrics computed from file content. ``category`` ties the fix to the
     failure category it resolves so validation can re-detect it.
     """
+
     description: str
     category: str
     apply: Callable[[Path], bool]
@@ -92,12 +95,13 @@ class Fix:
 @dataclass
 class Improvement:
     """A proposed improvement to address a failure."""
+
     reflection: Reflection
     description: str
     implementation: str  # human-readable description of the change
     expected_outcome: str
     validation_criteria: list[str] = field(default_factory=list)
-    fix: Optional[Fix] = None  # None = report-only (no safe mechanical fix)
+    fix: Fix | None = None  # None = report-only (no safe mechanical fix)
     timestamp: float = field(default_factory=time.time)
 
     @property
@@ -108,6 +112,7 @@ class Improvement:
 @dataclass
 class ValidationResult:
     """Result of validating an improvement with real metrics."""
+
     improvement: Improvement
     passed: bool
     applied: bool = False
@@ -118,6 +123,7 @@ class ValidationResult:
 
 
 # ---------- AST helpers ----------
+
 
 def _iter_loops(tree):
     """Yield every For/While node in the tree."""
@@ -135,10 +141,12 @@ def _func_of(tree, target):
     """Return the innermost FunctionDef containing `target`, or None."""
     best = None
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if any(sub is target for sub in ast.walk(node)):
-                if best is None or node.lineno >= best.lineno:
-                    best = node
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any(sub is target for sub in ast.walk(node))
+            and (best is None or node.lineno >= best.lineno)
+        ):
+            best = node
     return best
 
 
@@ -167,7 +175,7 @@ def _has_zero_guard(func, divisor_name: str) -> bool:
 
 def _string_accumulators(func) -> set[str]:
     """Names assigned a string literal ('' or \"\") anywhere in `func`."""
-    acc = set()
+    acc: set[str] = set()
     if func is None:
         return acc
     for node in ast.walk(func):
@@ -183,6 +191,7 @@ def _string_accumulators(func) -> set[str]:
 
 # ---------- Python file scanner (AST-based) ----------
 
+
 def _scan_python_file(name: str, content: str) -> list[Failure]:
     """Run all code detectors on one Python file's content. Deterministic."""
     failures: list[Failure] = []
@@ -196,13 +205,15 @@ def _scan_python_file(name: str, content: str) -> list[Failure]:
     # --- PERFORMANCE: nested loops ---
     for loop in _iter_loops(tree):
         if _contains_loop(loop):
-            failures.append(Failure(
-                dimension=Dimension.PERFORMANCE,
-                category="nested_loop",
-                severity="medium",
-                description=f"Nested loop at line {loop.lineno} in {name} (potential O(n^2))",
-                evidence={"file": name, "line": loop.lineno},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.PERFORMANCE,
+                    category="nested_loop",
+                    severity="medium",
+                    description=f"Nested loop at line {loop.lineno} in {name} (potential O(n^2))",
+                    evidence={"file": name, "line": loop.lineno},
+                )
+            )
             break  # one report per file is enough
 
     # --- PERFORMANCE: string concatenation in a loop ---
@@ -210,20 +221,30 @@ def _scan_python_file(name: str, content: str) -> list[Failure]:
         func = _func_of(tree, loop)
         accumulators = _string_accumulators(func)
         hit = None
+        hit_var = ""
         for sub in ast.walk(loop):
-            if (isinstance(sub, ast.AugAssign) and isinstance(sub.op, ast.Add)
-                    and isinstance(sub.target, ast.Name) and sub.target.id in accumulators):
+            if (
+                isinstance(sub, ast.AugAssign)
+                and isinstance(sub.op, ast.Add)
+                and isinstance(sub.target, ast.Name)
+                and sub.target.id in accumulators
+            ):
                 hit = sub
+                hit_var = sub.target.id
                 break
         if hit is not None:
-            failures.append(Failure(
-                dimension=Dimension.PERFORMANCE,
-                category="string_concat_loop",
-                severity="medium",
-                description=(f"String concatenation `{hit.target.id} += ...` in loop at "
-                             f"line {hit.lineno} in {name} (use list + join)"),
-                evidence={"file": name, "line": hit.lineno, "var": hit.target.id},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.PERFORMANCE,
+                    category="string_concat_loop",
+                    severity="medium",
+                    description=(
+                        f"String concatenation `{hit_var} += ...` in loop at "
+                        f"line {hit.lineno} in {name} (use list + join)"
+                    ),
+                    evidence={"file": name, "line": hit.lineno, "var": hit_var},
+                )
+            )
             break
 
     # --- EDGE_CASES: division without a zero guard ---
@@ -233,14 +254,18 @@ def _scan_python_file(name: str, content: str) -> list[Failure]:
             if isinstance(right, ast.Name):
                 func = _func_of(tree, node)
                 if not _has_zero_guard(func, right.id):
-                    failures.append(Failure(
-                        dimension=Dimension.EDGE_CASES,
-                        category="missing_zero_check",
-                        severity="high",
-                        description=(f"Division by `{right.id}` at line {node.lineno} in {name} "
-                                     f"has no zero guard"),
-                        evidence={"file": name, "line": node.lineno, "var": right.id},
-                    ))
+                    failures.append(
+                        Failure(
+                            dimension=Dimension.EDGE_CASES,
+                            category="missing_zero_check",
+                            severity="high",
+                            description=(
+                                f"Division by `{right.id}` at line {node.lineno} in {name} "
+                                f"has no zero guard"
+                            ),
+                            evidence={"file": name, "line": node.lineno, "var": right.id},
+                        )
+                    )
                     break
 
     # --- ACCURACY: function ignores one of its parameters (stub) ---
@@ -252,64 +277,83 @@ def _scan_python_file(name: str, content: str) -> list[Failure]:
             referenced = {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
             ignored = params - referenced
             if ignored:
-                failures.append(Failure(
-                    dimension=Dimension.ACCURACY,
-                    category="function_ignores_params",
-                    severity="high",
-                    description=(f"`{node.name}` at line {node.lineno} in {name} ignores "
-                                 f"parameter(s): {sorted(ignored)}"),
-                    evidence={"file": name, "line": node.lineno, "func": node.name,
-                              "ignored": sorted(ignored)},
-                ))
+                failures.append(
+                    Failure(
+                        dimension=Dimension.ACCURACY,
+                        category="function_ignores_params",
+                        severity="high",
+                        description=(
+                            f"`{node.name}` at line {node.lineno} in {name} ignores "
+                            f"parameter(s): {sorted(ignored)}"
+                        ),
+                        evidence={
+                            "file": name,
+                            "line": node.lineno,
+                            "func": node.name,
+                            "ignored": sorted(ignored),
+                        },
+                    )
+                )
                 break
 
     # --- OUTPUT_QUALITY: tabs (should be spaces in Python) ---
     if "\t" in content:
-        failures.append(Failure(
-            dimension=Dimension.OUTPUT_QUALITY,
-            category="inconsistent_formatting",
-            severity="low",
-            description=f"Tab characters in {name} (Python convention is 4 spaces)",
-            evidence={"file": name, "tabs": content.count("\t")},
-        ))
+        failures.append(
+            Failure(
+                dimension=Dimension.OUTPUT_QUALITY,
+                category="inconsistent_formatting",
+                severity="low",
+                description=f"Tab characters in {name} (Python convention is 4 spaces)",
+                evidence={"file": name, "tabs": content.count("\t")},
+            )
+        )
 
     # --- OUTPUT_QUALITY: trailing whitespace ---
     tw_lines = [i + 1 for i, ln in enumerate(lines) if ln != ln.rstrip()]
     if tw_lines:
-        failures.append(Failure(
-            dimension=Dimension.OUTPUT_QUALITY,
-            category="trailing_whitespace",
-            severity="low",
-            description=f"Trailing whitespace on {len(tw_lines)} line(s) in {name}",
-            evidence={"file": name, "lines": tw_lines[:10], "count": len(tw_lines)},
-        ))
+        failures.append(
+            Failure(
+                dimension=Dimension.OUTPUT_QUALITY,
+                category="trailing_whitespace",
+                severity="low",
+                description=f"Trailing whitespace on {len(tw_lines)} line(s) in {name}",
+                evidence={"file": name, "lines": tw_lines[:10], "count": len(tw_lines)},
+            )
+        )
 
     # --- OUTPUT_QUALITY: missing final newline ---
     if content and not content.endswith("\n"):
-        failures.append(Failure(
-            dimension=Dimension.OUTPUT_QUALITY,
-            category="missing_final_newline",
-            severity="low",
-            description=f"{name} does not end with a newline",
-            evidence={"file": name},
-        ))
+        failures.append(
+            Failure(
+                dimension=Dimension.OUTPUT_QUALITY,
+                category="missing_final_newline",
+                severity="low",
+                description=f"{name} does not end with a newline",
+                evidence={"file": name},
+            )
+        )
 
     # --- OUTPUT_QUALITY: debug print left in code ---
     for i, ln in enumerate(lines):
-        if re.search(r"^\s*print\s*\(", ln) and not re.search(r"#\s*(debug|test|verbose)", ln, re.I):
-            failures.append(Failure(
-                dimension=Dimension.OUTPUT_QUALITY,
-                category="verbose_output",
-                severity="low",
-                description=f"print() at line {i + 1} in {name} (use logging or remove)",
-                evidence={"file": name, "line": i + 1},
-            ))
+        if re.search(r"^\s*print\s*\(", ln) and not re.search(
+            r"#\s*(debug|test|verbose)", ln, re.IGNORECASE
+        ):
+            failures.append(
+                Failure(
+                    dimension=Dimension.OUTPUT_QUALITY,
+                    category="verbose_output",
+                    severity="low",
+                    description=f"print() at line {i + 1} in {name} (use logging or remove)",
+                    evidence={"file": name, "line": i + 1},
+                )
+            )
             break
 
     return failures
 
 
 # ---------- Fix builders: concrete transformations for safe mechanical fixes ----------
+
 
 def _fix_trailing_whitespace(path: Path) -> bool:
     """Strip trailing spaces/tabs from all lines, preserving line endings."""
@@ -339,7 +383,7 @@ def _fix_tabs_to_spaces(path: Path) -> bool:
     for ln in lines:
         # Only convert leading whitespace tabs, not tabs inside strings
         stripped = ln.lstrip()
-        indent = ln[:len(ln) - len(stripped)]
+        indent = ln[: len(ln) - len(stripped)]
         if "\t" in indent:
             new_indent = indent.replace("\t", "    ")
             new_lines.append(new_indent + stripped)
@@ -366,7 +410,7 @@ def _measure_tabs(content: str) -> dict:
     return {"tab_count": content.count("\t")}
 
 
-def _build_fix_for(failure: Failure) -> Optional[Fix]:
+def _build_fix_for(failure: Failure) -> Fix | None:
     """Return a concrete Fix for this failure, or None if report-only."""
     cat = failure.category
     if cat == "trailing_whitespace":
@@ -401,7 +445,8 @@ def _build_fix_for(failure: Failure) -> Optional[Fix]:
 
 # ---------- Dimension detectors ----------
 
-def _changed_python_files(root: Path, baseline: Optional[str]) -> list[tuple[str, str]]:
+
+def _changed_python_files(root: Path, baseline: str | None) -> list[tuple[str, str]]:
     """Return (rel_path, content) for Python files changed since baseline.
 
     If baseline is None, scan all Python files in the project (excluding skip dirs).
@@ -424,7 +469,11 @@ def _changed_python_files(root: Path, baseline: Optional[str]) -> list[tuple[str
         try:
             result = subprocess.run(
                 ["git", "diff", "--name-only", baseline],
-                cwd=root, capture_output=True, text=True, timeout=10
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
             )
             if result.returncode != 0:
                 return files  # git failed, return empty
@@ -445,43 +494,47 @@ def _changed_python_files(root: Path, baseline: Optional[str]) -> list[tuple[str
     return files
 
 
-def detect_performance_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_performance_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect performance issues: nested loops, string concat in loops."""
     failures: list[Failure] = []
     for rel, content in _changed_python_files(root, baseline):
-        failures.extend(f for f in _scan_python_file(rel, content)
-                        if f.dimension == Dimension.PERFORMANCE)
+        failures.extend(
+            f for f in _scan_python_file(rel, content) if f.dimension == Dimension.PERFORMANCE
+        )
     return failures
 
 
-def detect_output_quality_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_output_quality_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect output quality issues: formatting, trailing whitespace, debug prints."""
     failures: list[Failure] = []
     for rel, content in _changed_python_files(root, baseline):
-        failures.extend(f for f in _scan_python_file(rel, content)
-                        if f.dimension == Dimension.OUTPUT_QUALITY)
+        failures.extend(
+            f for f in _scan_python_file(rel, content) if f.dimension == Dimension.OUTPUT_QUALITY
+        )
     return failures
 
 
-def detect_edge_case_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_edge_case_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect edge case issues: division without zero check."""
     failures: list[Failure] = []
     for rel, content in _changed_python_files(root, baseline):
-        failures.extend(f for f in _scan_python_file(rel, content)
-                        if f.dimension == Dimension.EDGE_CASES)
+        failures.extend(
+            f for f in _scan_python_file(rel, content) if f.dimension == Dimension.EDGE_CASES
+        )
     return failures
 
 
-def detect_accuracy_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_accuracy_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect accuracy issues: functions ignoring parameters (stubs)."""
     failures: list[Failure] = []
     for rel, content in _changed_python_files(root, baseline):
-        failures.extend(f for f in _scan_python_file(rel, content)
-                        if f.dimension == Dimension.ACCURACY)
+        failures.extend(
+            f for f in _scan_python_file(rel, content) if f.dimension == Dimension.ACCURACY
+        )
     return failures
 
 
-def detect_context_efficiency_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_context_efficiency_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect context efficiency issues: overly long docs, duplicate headers."""
     failures: list[Failure] = []
     # Scan markdown files
@@ -497,13 +550,15 @@ def detect_context_efficiency_failures(root: Path, baseline: Optional[str] = Non
         # Word count check
         words = len(content.split())
         if words > 1000:
-            failures.append(Failure(
-                dimension=Dimension.CONTEXT_EFFICIENCY,
-                category="verbose_documentation",
-                severity="low",
-                description=f"{rel} is {words} words (consider splitting or condensing)",
-                evidence={"file": rel, "words": words},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.CONTEXT_EFFICIENCY,
+                    category="verbose_documentation",
+                    severity="low",
+                    description=f"{rel} is {words} words (consider splitting or condensing)",
+                    evidence={"file": rel, "words": words},
+                )
+            )
 
         # Duplicate headers check
         headers = [ln.strip() for ln in content.splitlines() if ln.strip().startswith("#")]
@@ -514,18 +569,20 @@ def detect_context_efficiency_failures(root: Path, baseline: Optional[str] = Non
                 duplicates.append(h)
             seen.add(h)
         if duplicates:
-            failures.append(Failure(
-                dimension=Dimension.CONTEXT_EFFICIENCY,
-                category="duplicate_headers",
-                severity="low",
-                description=f"{rel} has duplicate headers: {duplicates[:3]}",
-                evidence={"file": rel, "duplicates": duplicates[:5]},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.CONTEXT_EFFICIENCY,
+                    category="duplicate_headers",
+                    severity="low",
+                    description=f"{rel} has duplicate headers: {duplicates[:3]}",
+                    evidence={"file": rel, "duplicates": duplicates[:5]},
+                )
+            )
 
     return failures
 
 
-def detect_memory_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_memory_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect memory issues: malformed or stale memory files."""
     failures: list[Failure] = []
     memory_dir = root / ".aak" / "memory"
@@ -538,40 +595,46 @@ def detect_memory_failures(root: Path, baseline: Optional[str] = None) -> list[F
             content = path.read_text(encoding="utf-8")
             data = json.loads(content)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            failures.append(Failure(
-                dimension=Dimension.MEMORY,
-                category="corrupted_memory",
-                severity="high",
-                description=f"{rel} is corrupted or unreadable: {e}",
-                evidence={"file": rel, "error": str(e)},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.MEMORY,
+                    category="corrupted_memory",
+                    severity="high",
+                    description=f"{rel} is corrupted or unreadable: {e}",
+                    evidence={"file": rel, "error": str(e)},
+                )
+            )
             continue
 
         # Check structure
         if not isinstance(data, dict):
-            failures.append(Failure(
-                dimension=Dimension.MEMORY,
-                category="malformed_memory",
-                severity="medium",
-                description=f"{rel} is not a JSON object",
-                evidence={"file": rel},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.MEMORY,
+                    category="malformed_memory",
+                    severity="medium",
+                    description=f"{rel} is not a JSON object",
+                    evidence={"file": rel},
+                )
+            )
             continue
 
         # Check for timestamp
         if "timestamp" not in data and "created" not in data:
-            failures.append(Failure(
-                dimension=Dimension.MEMORY,
-                category="missing_timestamp",
-                severity="low",
-                description=f"{rel} has no timestamp or created field",
-                evidence={"file": rel},
-            ))
+            failures.append(
+                Failure(
+                    dimension=Dimension.MEMORY,
+                    category="missing_timestamp",
+                    severity="low",
+                    description=f"{rel} has no timestamp or created field",
+                    evidence={"file": rel},
+                )
+            )
 
     return failures
 
 
-def detect_instruction_following_failures(root: Path, baseline: Optional[str] = None) -> list[Failure]:
+def detect_instruction_following_failures(root: Path, baseline: str | None = None) -> list[Failure]:
     """Detect instruction-following issues: tickets not implemented as specified."""
     failures: list[Failure] = []
     tickets_path = root / "docs" / "tickets.json"
@@ -599,18 +662,21 @@ def detect_instruction_following_failures(root: Path, baseline: Optional[str] = 
                 continue
             path = root / rel
             if not path.exists():
-                failures.append(Failure(
-                    dimension=Dimension.INSTRUCTION_FOLLOWING,
-                    category="missing_ticket_file",
-                    severity="high",
-                    description=f"Ticket {tid} specifies file {rel} which does not exist",
-                    evidence={"ticket": tid, "file": rel},
-                ))
+                failures.append(
+                    Failure(
+                        dimension=Dimension.INSTRUCTION_FOLLOWING,
+                        category="missing_ticket_file",
+                        severity="high",
+                        description=f"Ticket {tid} specifies file {rel} which does not exist",
+                        evidence={"ticket": tid, "file": rel},
+                    )
+                )
 
     return failures
 
 
 # ---------- Reflection ----------
+
 
 def _reflect_on_failure(failure: Failure) -> Reflection:
     """Analyze root cause of a failure."""
@@ -704,6 +770,7 @@ def _reflect_on_failure(failure: Failure) -> Reflection:
 
 # ---------- Improvement builder ----------
 
+
 def _build_improvement(failure: Failure) -> Improvement:
     """Build an Improvement for a failure, with a concrete Fix if available."""
     reflection = _reflect_on_failure(failure)
@@ -736,7 +803,10 @@ def _build_improvement(failure: Failure) -> Improvement:
 
 # ---------- Validation ----------
 
-def validate_improvement(improvement: Improvement, root: Path, apply: bool = False) -> ValidationResult:
+
+def validate_improvement(
+    improvement: Improvement, root: Path, apply: bool = False
+) -> ValidationResult:
     """Validate an improvement by applying it, re-detecting, and measuring.
 
     If ``apply=False``, this is a dry-run: report what would happen without
@@ -822,8 +892,11 @@ def validate_improvement(improvement: Improvement, root: Path, apply: bool = Fal
     # Measure after
     after_content = path.read_text(encoding="utf-8")
     after_metrics = improvement.fix.measure(after_content)
-    after_failures = [f for f in _scan_python_file(failure.file, after_content)
-                      if f.category == improvement.fix.category]
+    after_failures = [
+        f
+        for f in _scan_python_file(failure.file, after_content)
+        if f.category == improvement.fix.category
+    ]
     after_count = len(after_failures)
 
     # Check if file still parses (for Python files)
@@ -836,15 +909,18 @@ def validate_improvement(improvement: Improvement, root: Path, apply: bool = Fal
 
     # Check for new failures: compare before/after counts for other categories
     before_other = [f for f in all_before_failures if f.category != improvement.fix.category]
-    after_other = [f for f in _scan_python_file(failure.file, after_content)
-                   if f.category != improvement.fix.category]
+    after_other = [
+        f
+        for f in _scan_python_file(failure.file, after_content)
+        if f.category != improvement.fix.category
+    ]
     new_failure_count = len(after_other) - len(before_other)
 
     # Validation criteria:
     # 1. Target category count dropped to 0
     # 2. File still parses (for Python)
     # 3. No new failures introduced (count didn't increase)
-    passed = (after_count == 0 and parses and new_failure_count <= 0)
+    passed = after_count == 0 and parses and new_failure_count <= 0
 
     if passed:
         # Keep the fix
@@ -867,7 +943,9 @@ def validate_improvement(improvement: Improvement, root: Path, apply: bool = Fal
         path.write_text(before_content, encoding="utf-8")
         reasons = []
         if after_count > 0:
-            reasons.append(f"category '{improvement.fix.category}' still has {after_count} failure(s)")
+            reasons.append(
+                f"category '{improvement.fix.category}' still has {after_count} failure(s)"
+            )
         if not parses:
             reasons.append("file no longer parses")
         if new_failure_count > 0:
@@ -890,7 +968,8 @@ def validate_improvement(improvement: Improvement, root: Path, apply: bool = Fal
 
 # ---------- Orchestrator ----------
 
-def run_quality_improvement(root: Path, baseline: Optional[str] = None, apply: bool = False) -> dict:
+
+def run_quality_improvement(root: Path, baseline: str | None = None, apply: bool = False) -> dict:
     """Run the full quality improvement loop.
 
     Args:
@@ -930,10 +1009,12 @@ def run_quality_improvement(root: Path, baseline: Optional[str] = None, apply: b
             # Report-only improvements are not validated (no fix to apply)
 
     # Summary
+    by_dimension: dict[str, int] = {}
+    by_severity: dict[str, int] = {"critical": 0, "high": 0, "medium": 0, "low": 0}
     summary = {
         "total_failures": len(all_failures),
-        "by_dimension": {},
-        "by_severity": {"critical": 0, "high": 0, "medium": 0, "low": 0},
+        "by_dimension": by_dimension,
+        "by_severity": by_severity,
         "applicable_fixes": sum(1 for imp in improvements if imp.is_applicable),
         "report_only": sum(1 for imp in improvements if not imp.is_applicable),
         "fixes_applied": sum(1 for v in validations if v.applied and not v.reverted),
@@ -942,8 +1023,8 @@ def run_quality_improvement(root: Path, baseline: Optional[str] = None, apply: b
 
     for f in all_failures:
         dim = f.dimension.value
-        summary["by_dimension"][dim] = summary["by_dimension"].get(dim, 0) + 1
-        summary["by_severity"][f.severity] = summary["by_severity"].get(f.severity, 0) + 1
+        by_dimension[dim] = by_dimension.get(dim, 0) + 1
+        by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
 
     return {
         "failures": all_failures,
@@ -956,14 +1037,19 @@ def run_quality_improvement(root: Path, baseline: Optional[str] = None, apply: b
 
 # ---------- CLI ----------
 
+
 def main() -> int:
     """CLI entry point for quality improvement."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Run quality improvement loop")
-    parser.add_argument("root", nargs="?", default=".", help="Project root (default: current directory)")
+    parser.add_argument(
+        "root", nargs="?", default=".", help="Project root (default: current directory)"
+    )
     parser.add_argument("--baseline", help="Git baseline for detecting changed files")
-    parser.add_argument("--apply", action="store_true", help="Actually apply fixes (default: dry-run)")
+    parser.add_argument(
+        "--apply", action="store_true", help="Actually apply fixes (default: dry-run)"
+    )
     parser.add_argument("--json", action="store_true", help="Output as JSON")
 
     args = parser.parse_args()
@@ -987,8 +1073,8 @@ def main() -> int:
         print(json_module.dumps(result, default=serialize, indent=2))
     else:
         # Human-readable output
-        print(f"Quality Improvement Report")
-        print(f"==========================")
+        print("Quality Improvement Report")
+        print("==========================")
         print(f"Total failures: {result['summary']['total_failures']}")
         print(f"Applicable fixes: {result['summary']['applicable_fixes']}")
         print(f"Report-only: {result['summary']['report_only']}")

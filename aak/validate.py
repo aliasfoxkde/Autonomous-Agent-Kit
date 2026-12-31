@@ -26,11 +26,11 @@ def _ticket_map(tickets):
 def detect_cycles(tickets):
     """Return a list of problem strings for dependency cycles. Empty if acyclic."""
     graph = {t["id"]: list(t.get("depends", [])) for t in tickets}
-    state = {}  # id -> 0 (visiting), 1 (done)
+    state: dict[str, int] = {}  # id -> 0 (visiting), 1 (done)
 
     def visit(tid, path):
         if state.get(tid) == 0:
-            cycle = path[path.index(tid):] + [tid]
+            cycle = [*path[path.index(tid) :], tid]
             return [f"dependency cycle: {' -> '.join(cycle)}"]
         if state.get(tid) == 1:
             return []
@@ -40,7 +40,7 @@ def detect_cycles(tickets):
             if dep not in graph:
                 problems.append(f"{tid}: depends on unknown ticket {dep}")
                 continue
-            problems.extend(visit(dep, path + [tid]))
+            problems.extend(visit(dep, [*path, tid]))
         state[tid] = 1
         return problems
 
@@ -68,7 +68,8 @@ def cross_phase_dependencies(tickets):
             if other.get("phase", 1) > phase:
                 problems.append(
                     f"{t['id']} (phase {phase}) depends on {dep} (phase {other.get('phase', 1)}); "
-                    f"a dependency on a later phase can never be satisfied")
+                    f"a dependency on a later phase can never be satisfied"
+                )
     return problems
 
 

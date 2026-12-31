@@ -7,3 +7,6 @@ build/
 rust-accelerator/target/
 docs/tools.md
 .selftest-cache.json
+.coverage
+.coverage.*
+htmlcov/
