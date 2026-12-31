@@ -599,6 +599,7 @@ def main(argv=None):
     p_gc.add_argument("--path", help="state home directory (default: $AAK_STATE_HOME or ~/.aak)")
     sub.add_parser("resources", help="show live host capacity and work-class routing")
     sub.add_parser("completeness", help="check whether the project is feature-complete")
+    sub.add_parser("visual-check", help="run visual quality checks (contrast, accessibility, layout)")
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -644,6 +645,20 @@ def main(argv=None):
             print(f"\nQuality score: {report['quality']['total']:.3f}")
             print("\nDo NOT stop. Address these gaps before ending the session.")
         return 0 if report["complete"] else 1
+    if command == "visual-check":
+        from . import visual
+
+        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        result = visual.visual_check(root)
+        if result["pass"]:
+            print(f"VISUAL CHECK PASSED: {len(result['checked'])} files checked, no issues.")
+        else:
+            print(f"VISUAL CHECK FAILED: {len(result['issues'])} issue(s):")
+            for issue in result["issues"][:20]:
+                print(f"  - {issue}")
+            if len(result["issues"]) > 20:
+                print(f"  ... and {len(result['issues']) - 20} more")
+        return 0 if result["pass"] else 1
     if command == "feedback":
         root = pathlib.Path(
             args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
