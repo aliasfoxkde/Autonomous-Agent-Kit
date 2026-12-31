@@ -1137,3 +1137,129 @@ class TestExecuteMoveCheckBody:
             proj, climb.Stage.GAP, "docs", "improve docs", engine=MockEngine()
         )
         assert success is True
+
+
+class TestDetectGaps:
+    """Tests for gap detection in plan documents."""
+
+    def test_detect_gaps_finds_todo(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "plan.md").write_text(
+            "# Plan\n\n- TODO: implement feature X\n- Done: feature Y\n", encoding="utf-8"
+        )
+        gaps = climb.detect_gaps(tmp_path)
+        assert len(gaps) == 1
+        assert "TODO" in gaps[0]
+
+    def test_detect_gaps_finds_unchecked_checkbox(self, tmp_path):
+        (tmp_path / "PLAN.md").write_text(
+            "# Plan\n\n- [x] Done item\n- [ ] Unchecked item\n", encoding="utf-8"
+        )
+        gaps = climb.detect_gaps(tmp_path)
+        assert len(gaps) == 1
+        assert "Unchecked" in gaps[0]
+
+    def test_detect_gaps_finds_next_session(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "status.md").write_text(
+            "### Next Session\n\n- Add power-ups\n", encoding="utf-8"
+        )
+        gaps = climb.detect_gaps(tmp_path)
+        assert len(gaps) >= 1
+
+    def test_detect_gaps_empty_when_clean(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "plan.md").write_text(
+            "# Plan\n\nAll features implemented.\n", encoding="utf-8"
+        )
+        gaps = climb.detect_gaps(tmp_path)
+        assert gaps == []
+
+    def test_detect_gaps_skips_node_modules(self, tmp_path):
+        (tmp_path / "node_modules").mkdir()
+        (tmp_path / "node_modules" / "TODO.md").write_text("TODO: fix\n", encoding="utf-8")
+        gaps = climb.detect_gaps(tmp_path)
+        assert gaps == []
+
+    def test_detect_gaps_skips_code_blocks(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "example.md").write_text(
+            "# Example\n\n```python\n# TODO: this is in a code block\n```\n", encoding="utf-8"
+        )
+        gaps = climb.detect_gaps(tmp_path)
+        # The TODO inside the code block should be skipped.
+        assert gaps == []
+
+
+class TestCompletenessReport:
+    """Tests for the completeness report."""
+
+    def test_completeness_report_complete(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "plan.md").write_text("# Plan\n\nAll done.\n", encoding="utf-8")
+        report = climb.completeness_report(tmp_path)
+        assert report["complete"] is True
+        assert report["gaps"] == []
+
+    def test_completeness_report_incomplete(self, tmp_path):
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "plan.md").write_text(
+            "# Plan\n\n- TODO: add settings menu\n", encoding="utf-8"
+        )
+        report = climb.completeness_report(tmp_path)
+        assert report["complete"] is False
+        assert len(report["gaps"]) == 1
+        assert "settings" in report["recommendation"].lower() or "TODO" in report["recommendation"]
+
+
+class TestClimbCompletenessGate:
+    """Tests that the climb loop respects completeness."""
+
+    def test_climb_does_not_stop_on_plateau_with_gaps(self, tmp_path, monkeypatch):
+        """Climb should continue past plateau if gaps exist."""
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / "docs").mkdir()
+        (proj / "docs" / "plan.md").write_text(
+            "# Plan\n\n- TODO: implement feature\n", encoding="utf-8"
+        )
+        (proj / "pyproject.toml").write_text("[project]\nname = 'test'\n", encoding="utf-8")
+
+        call_count = [0]
+
+        def mock_measure(root):
+            call_count[0] += 1
+            # Always return same score to trigger plateau.
+            return {
+                "scores": {"tests": 0.8, "lint": 0.8, "types": 0.8, "security": 0.8, "docs": 0.8},
+                "total": 0.8,
+                "language": "python",
+            }
+
+        monkeypatch.setattr(climb, "measure_quality", mock_measure)
+        result = climb.climb(proj, max_iterations=10, dry_run=True)
+        # Should NOT stop at plateau 5 because gaps exist.
+        # Should hit max_iterations or hard cap of 8.
+        assert result["iterations"] >= 5
+        assert result["complete"] is False
+
+    def test_climb_stops_on_plateau_without_gaps(self, tmp_path, monkeypatch):
+        """Climb should stop at plateau when no gaps exist."""
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / "docs").mkdir()
+        (proj / "docs" / "plan.md").write_text("# Plan\n\nAll done.\n", encoding="utf-8")
+        (proj / "pyproject.toml").write_text("[project]\nname = 'test'\n", encoding="utf-8")
+
+        def mock_measure(root):
+            return {
+                "scores": {"tests": 0.8, "lint": 0.8, "types": 0.8, "security": 0.8, "docs": 0.8},
+                "total": 0.8,
+                "language": "python",
+            }
+
+        monkeypatch.setattr(climb, "measure_quality", mock_measure)
+        result = climb.climb(proj, max_iterations=10, dry_run=True)
+        # Should stop at plateau 5 (no gaps).
+        assert result["iterations"] < 10
+        assert result["complete"] is True

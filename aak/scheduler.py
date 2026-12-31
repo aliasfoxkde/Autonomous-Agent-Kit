@@ -109,27 +109,30 @@ def dynamic_timeout(ticket, base_timeout):
     return int(base_timeout * scale)
 
 
-def max_parallel(tickets, cfg):
+def max_parallel(tickets, cfg, capacity=None):
     """How many tickets may run in parallel for this wave.
 
-    Bounded by: the number of ready tickets, the configured max, and the CPU count.
-    CPU count is a proxy for available cores, not memory; a machine with few cores
-    but large tickets may still benefit from a higher max_parallel_workers, and a
-    memory-constrained machine should lower it. The bound is deliberately simple
-    and deterministic; tune max_parallel_workers rather than relying on cpu_count.
+    Bounded by: the number of ready tickets, the configured max, and the
+    effective core budget. When `capacity` is given (from aak.resources),
+    it replaces the raw cpu_count bound, reflecting live load, memory, and
+    I/O pressure. When None, falls back to os.cpu_count() for backward
+    compatibility. Tune max_parallel_workers rather than relying on either.
     """
     enforcement = cfg.get("enforcement", {})
     configured = enforcement.get("max_parallel_workers", _DEFAULT_MAX_WORKERS)
-    cpu_count = os.cpu_count() or 2
-    return max(1, min(len(tickets), configured, cpu_count))
+    core_budget = capacity if capacity is not None else (os.cpu_count() or 2)
+    return max(1, min(len(tickets), configured, core_budget))
 
 
-def schedule_wave(tickets, done, cfg):
+def schedule_wave(tickets, done, cfg, capacity=None):
     """Compute the next parallel execution wave.
 
     Returns (wave, groups) where:
       - wave: list of tickets to run now (bounded by max_parallel)
       - groups: list of conflict-free groups within the wave (for worktree assignment)
+
+    `capacity` (optional) is the live core budget from aak.resources.capacity();
+    when None, max_parallel falls back to os.cpu_count().
 
     If parallelism is disabled or only one ticket is ready, returns ([ticket], [[ticket]]).
     """
@@ -144,7 +147,7 @@ def schedule_wave(tickets, done, cfg):
         return [ready[0]], [[ready[0]]]
     # Parallel: partition into conflict-free groups, then take up to max_parallel.
     groups = conflict_free_groups(ready)
-    limit = max_parallel(ready, cfg)
+    limit = max_parallel(ready, cfg, capacity=capacity)
     wave: list = []
     wave_groups = []
     for group in groups:

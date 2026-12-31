@@ -16,6 +16,7 @@ from . import (
     insight,
     knowledge,
     quality,
+    resources,
     scheduler,
     triage,
     validate,
@@ -1113,11 +1114,23 @@ class Engine:
             if current_phase is None:
                 return  # all phases complete
 
-            # Compute the next parallel wave within this phase.
+            # Compute the next parallel wave within this phase, bounded by
+            # live host capacity (load, memory, I/O pressure).
             phase_tickets = [t for _, pt in phases if _ == current_phase for t in pt]
-            wave, wave_groups = scheduler.schedule_wave(phase_tickets, done, self.cfg)
+            probe_data = resources.probe()
+            cap = resources.capacity(probe_data)
+            wave, wave_groups = scheduler.schedule_wave(
+                phase_tickets, done, self.cfg, capacity=cap
+            )
             if not wave:
                 return  # no ready tickets in this phase (all blocked or waiting on deps)
+            self.event(
+                "resource_capacity",
+                capacity=cap,
+                load1=probe_data.get("load1"),
+                io_pressure=probe_data.get("io_pressure_avg10"),
+                mem_available_mb=probe_data.get("mem_available_mb"),
+            )
 
             if parallel_enabled and len(wave) > 1:
                 # Parallel execution: run conflict-free tickets concurrently.

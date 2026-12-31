@@ -7,6 +7,7 @@ the rest inspect or support it.
 """
 
 import argparse
+import contextlib
 import os
 import pathlib
 import shutil
@@ -234,13 +235,22 @@ def cmd_gates(args):
 
 def cmd_climb(args):
     from . import climb
+    from .engine import Engine
 
     root = pathlib.Path(args.path or ".").resolve()
+
+    # Wire engine for agent-driven moves (refactor, gap, novel stages).
+    engine = None
+    if not args.dry_run:
+        with contextlib.suppress(Exception):
+            engine = Engine(root)
+
     result = climb.climb(
         root,
         max_iterations=args.max_iters,
         stage=args.stage,
         dry_run=args.dry_run,
+        engine=engine,
     )
     print(f"climb: baseline={result['baseline']:.3f} current={result['current']:.3f} best={result['best']:.3f}")
     print(f"iterations: {result['iterations']} moves: {result['summary']['moves']} accepted: {result['summary']['accepted']} reverted: {result['summary']['reverted']}")
@@ -254,6 +264,18 @@ def cmd_climb(args):
                 print(f"  [{move['stage']}] {move['dimension']}: {status} ({before:.3f} -> {after:.3f})")
             else:
                 print(f"  [{move['stage']}] {move['dimension']}: {status}")
+
+    # Completeness report.
+    if result.get("complete"):
+        print("\nCOMPLETE: no unfinished work detected.")
+    else:
+        gaps = result.get("gaps", [])
+        print(f"\nINCOMPLETE: {len(gaps)} unfinished items remain:")
+        for gap in gaps[:15]:
+            print(f"  - {gap}")
+        if len(gaps) > 15:
+            print(f"  ... and {len(gaps) - 15} more")
+        print("\nDo NOT stop. Address these gaps before ending the session.")
     return 0
 
 
@@ -373,6 +395,26 @@ def cmd_gc(args):
         print(f"errors: {len(report['errors'])}")
         for err in report["errors"][:5]:
             print(f"  - {err}")
+    return 0
+
+
+def cmd_resources(args):
+    """Show live host capacity and work-class routing recommendations."""
+    from . import resources
+
+    probe_data = resources.probe()
+    cap = resources.capacity(probe_data)
+    print(f"cpu_count:         {probe_data.get('cpu_count')}")
+    print(f"load1:             {probe_data.get('load1')}")
+    print(f"mem_available_mb:  {probe_data.get('mem_available_mb')}")
+    print(f"io_pressure_avg10: {probe_data.get('io_pressure_avg10')}")
+    print(f"disk_free_local:   {probe_data.get('disk_free_local_mb')} MB")
+    print(f"disk_free_bulk:    {probe_data.get('disk_free_bulk_mb')} MB")
+    print(f"capacity:          {cap} workers")
+    print()
+    for wc in resources.WORK_CLASSES:
+        decision = resources.route(wc, probe_data)
+        print(f"  {wc:<8} -> {decision}")
     return 0
 
 
@@ -555,6 +597,8 @@ def main(argv=None):
         "--max-age-days", type=float, default=7.0, help="minimum age in days for stale state (default: 7)"
     )
     p_gc.add_argument("--path", help="state home directory (default: $AAK_STATE_HOME or ~/.aak)")
+    sub.add_parser("resources", help="show live host capacity and work-class routing")
+    sub.add_parser("completeness", help="check whether the project is feature-complete")
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -581,6 +625,25 @@ def main(argv=None):
         return cmd_mcp(args)
     if command == "gc":
         return cmd_gc(args)
+    if command == "resources":
+        return cmd_resources(args)
+    if command == "completeness":
+        from . import climb
+
+        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        report = climb.completeness_report(root)
+        if report["complete"]:
+            print("COMPLETE: no unfinished work detected.")
+            print(f"Quality score: {report['quality']['total']:.3f}")
+        else:
+            print(f"INCOMPLETE: {len(report['gaps'])} unfinished items:")
+            for gap in report["gaps"][:20]:
+                print(f"  - {gap}")
+            if len(report["gaps"]) > 20:
+                print(f"  ... and {len(report['gaps']) - 20} more")
+            print(f"\nQuality score: {report['quality']['total']:.3f}")
+            print("\nDo NOT stop. Address these gaps before ending the session.")
+        return 0 if report["complete"] else 1
     if command == "feedback":
         root = pathlib.Path(
             args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
