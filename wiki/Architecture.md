@@ -71,6 +71,14 @@ State lives in `~/.aak/<project>/`:
 
 The build runs in a git worktree. Your checkout stays at its last good state; a passing run is fast-forwarded back into your branch.
 
+## Parallel execution
+
+When `[enforcement] parallel = true`, the scheduler (`aak/scheduler.py`) runs independent tickets at the same time. Tickets in the same phase with no file conflicts run concurrently in separate git worktrees; tickets with dependencies wait for their prerequisites. Dynamic timeouts scale by complexity and file count. See [Parallel Execution](Parallel-Execution) for the full model.
+
+## Plan validation
+
+Before the first build, `aak/validate.py` checks the plan for dependency cycles, cross-phase dependencies, and files that do not exist and are not created by an earlier ticket. A bad plan is caught before any tokens are spent building it. `aak plan` prints the same checks without building.
+
 ---
 
 [← CLI Commands](CLI-Commands) · [Home](Home) · [Gates and Checks →](Gates-and-Checks)
