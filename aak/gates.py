@@ -452,9 +452,14 @@ def think_plan(root, tid):
 AEGIS_SEVERITIES = ("critical", "high")
 
 
+_AEGIS_CACHE: dict[str, bool] = {}
+
+
 def aegis_available():
-    code, _ = sh("command -v aegis", cwd=".")
-    return code == 0
+    if "available" not in _AEGIS_CACHE:
+        code, _ = sh("command -v aegis", cwd=".")
+        _AEGIS_CACHE["available"] = code == 0
+    return _AEGIS_CACHE["available"]
 
 
 # Memoized tool versions: the cache key includes the version so upgrading a

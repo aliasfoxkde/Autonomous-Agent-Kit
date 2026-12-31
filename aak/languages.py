@@ -9,6 +9,7 @@ projects all get appropriate commands instead of hardcoded pytest/ruff/mypy.
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,7 +35,7 @@ class Toolchain:
 
 def _cargo_profile(root: Path) -> Toolchain:
     """Rust project: cargo test / clippy / check."""
-    has_clippy = sh("cargo clippy --version", cwd=str(root), timeout=5)[0] == 0
+    has_clippy = shutil.which("cargo-clippy") is not None
     lint = "cargo clippy --quiet -- -D warnings" if has_clippy else "cargo fmt --check"
     return Toolchain(
         language="rust",
