@@ -397,9 +397,98 @@ def execute_move(
     return (False, "No engine provided for agent-driven move.")
 
 
+def detect_gaps(root: Path) -> list[str]:
+    """Scan plan/enhancement docs for unfinished work markers.
+
+    Returns a list of gap descriptions (file:line: content).
+    Looks for TODO, FIXME, XXX, "(TODO)", "Next Session", and similar
+    markers in markdown files under docs/ and the project root.
+    """
+    import re
+
+    gaps: list[str] = []
+    # Patterns that indicate unfinished work.
+    gap_patterns = [
+        re.compile(r"\bTODO\b", re.IGNORECASE),
+        re.compile(r"\bFIXME\b", re.IGNORECASE),
+        re.compile(r"\bXXX\b"),
+        re.compile(r"\(TODO\)", re.IGNORECASE),
+        re.compile(r"### Next Session", re.IGNORECASE),
+        re.compile(r"^- \[ \]", re.MULTILINE),  # unchecked checkboxes
+    ]
+    # Directories to scan.
+    scan_dirs = [root / "docs", root]
+    # File patterns to include.
+    include_patterns = ["*.md", "*.txt"]
+    # Exclude these directories.
+    exclude_dirs = {"node_modules", ".git", "target", "__pycache__", ".aak-worktree", "wiki"}
+
+    seen_files: set[Path] = set()
+    for scan_dir in scan_dirs:
+        if not scan_dir.is_dir():
+            continue
+        for pattern in include_patterns:
+            for f in scan_dir.glob(pattern):
+                if f in seen_files or not f.is_file():
+                    continue
+                # Skip if in excluded directory.
+                if any(part in exclude_dirs for part in f.parts):
+                    continue
+                seen_files.add(f)
+                try:
+                    lines = f.read_text(encoding="utf-8", errors="ignore").splitlines()
+                except OSError:
+                    continue
+                in_code_block = False
+                for lineno, line in enumerate(lines, 1):
+                    stripped = line.strip()
+                    # Track fenced code blocks (``` or ~~~).
+                    if stripped.startswith(("```", "~~~")):
+                        in_code_block = not in_code_block
+                        continue
+                    if in_code_block:
+                        continue
+                    for pat in gap_patterns:
+                        if pat.search(line):
+                            rel = f.relative_to(root)
+                            gaps.append(f"{rel}:{lineno}: {stripped[:120]}")
+                            break  # One match per line is enough.
+    return gaps
+
+
+def completeness_report(root: Path) -> dict:
+    """Check whether the project is feature-complete.
+
+    Returns a dict with:
+      - complete: bool (True if no gaps detected)
+      - gaps: list of gap descriptions
+      - quality: the quality score dict
+      - recommendation: what to do next
+    """
+    gaps = detect_gaps(root)
+    scores = measure_quality(root)
+    complete = len(gaps) == 0
+    if complete:
+        recommendation = "Project appears feature-complete. Quality score: {:.2f}".format(
+            scores["total"]
+        )
+    else:
+        recommendation = (
+            f"{len(gaps)} unfinished items detected. "
+            "Address gaps before stopping. Top gaps:\n"
+            + "\n".join(f"  - {g}" for g in gaps[:10])
+        )
+    return {
+        "complete": complete,
+        "gaps": gaps,
+        "quality": scores,
+        "recommendation": recommendation,
+    }
+
+
 def climb(
     root: Path,
-    max_iterations: int = 10,
+    max_iterations: int = 20,
     stage: str | None = None,
     dry_run: bool = False,
     engine=None,
@@ -408,13 +497,14 @@ def climb(
 
     Args:
         root: Project root directory.
-        max_iterations: Maximum number of climb iterations.
+        max_iterations: Maximum number of climb iterations (default: 20).
         stage: Force a specific stage (fix, refactor, gap, novel). None = auto.
         dry_run: If True, audit and plan but do not execute moves.
         engine: Optional Engine instance for agent-driven moves.
 
     Returns:
-        Dict with keys: baseline, current, best, iterations, moves, summary.
+        Dict with keys: baseline, current, best, iterations, moves, summary,
+        complete, gaps.
     """
     root = Path(root)
 
@@ -456,17 +546,28 @@ def climb(
         else:
             state.plateau_count += 1
 
-        # Stop if plateau is too deep or we've reached the best possible score.
-        if state.plateau_count >= 5 or state.best >= 0.99:
+        # Check completeness: if gaps exist, force GAP stage regardless of plateau.
+        gaps = detect_gaps(root)
+        has_gaps = len(gaps) > 0
+
+        # Stop conditions:
+        # - Plateau >= 5 AND no gaps (quality is maxed AND feature-complete)
+        # - Best >= 0.99 AND no gaps
+        # - Max iterations reached
+        if (state.plateau_count >= 5 or state.best >= 0.99) and not has_gaps:
+            break
+        if state.plateau_count >= 8:
+            # Hard cap: even with gaps, don't loop forever on unfixable plateaus.
             break
 
-        # Pick stage and dimension.
-        if stage:
+        # If gaps exist and we're plateauing, force GAP stage.
+        if has_gaps and state.plateau_count >= 2 and stage is None:
+            current_stage = Stage.GAP
+            state.stage = current_stage.value
+        elif stage:
             current_stage = Stage(stage)
         else:
             current_stage = pick_stage(scores, state)
-            state.stage = current_stage.value
-
         dimension = pick_dimension(scores, memory)
 
         # Plan the move.
@@ -523,6 +624,10 @@ def climb(
         save_state(root, state)
         save_memory(root, memory)
 
+    # Final completeness check.
+    final_gaps = detect_gaps(root)
+    complete = len(final_gaps) == 0
+
     # Summary.
     summary = {
         "baseline": state.baseline,
@@ -533,6 +638,8 @@ def climb(
         "accepted": sum(1 for m in moves_this_session if m.accepted),
         "reverted": sum(1 for m in moves_this_session if m.reverted),
         "final_scores": scores["scores"],
+        "complete": complete,
+        "remaining_gaps": len(final_gaps),
     }
 
     return {
@@ -542,4 +649,6 @@ def climb(
         "iterations": state.iteration,
         "moves": [m.to_dict() for m in moves_this_session],
         "summary": summary,
+        "complete": complete,
+        "gaps": final_gaps,
     }

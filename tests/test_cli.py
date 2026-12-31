@@ -503,7 +503,7 @@ def test_cmd_climb_dry_run_pending_move(git_project, monkeypatch, capsys):
     monkeypatch.chdir(git_project)
 
     # Mock climb.climb to return a dry-run result with pending moves.
-    def mock_climb(root, max_iterations=3, stage=None, dry_run=False):
+    def mock_climb(root, max_iterations=3, stage=None, dry_run=False, engine=None):
         return {
             "baseline": 0.5,
             "current": 0.5,

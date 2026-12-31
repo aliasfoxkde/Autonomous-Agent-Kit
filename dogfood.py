@@ -22,6 +22,7 @@ META_FILES = {
     "aak/decision.py",  # defines STUB_PATTERNS, LAZINESS_PATTERNS, guidance text
     "aak/insight.py",  # defines MEASURES (guidance text)
     "aak/engine.py",  # contains prompt text and measure references
+    "aak/climb.py",  # defines gap-detection patterns (TODO/FIXME markers to scan for)
     "rust-accelerator/src/lib.rs",  # defines Rust patterns, test fixtures
     "selftest.py",  # test fixtures with intentional stubs
     "dogfood.py",  # this script: references pattern names in its own logic
