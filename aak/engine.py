@@ -578,7 +578,7 @@ class Engine:
             self.log(f"{name}: attempt {n}/{limit}")
             before = self.protected_snapshot()
             try:
-                use = "diagnose" if failure and n == limit and skill == "implement" else skill
+                use = "diagnose" if failure and n == limit and skill in ("implement", "tdd") else skill
                 self.call_agent(
                     self.prompt(use, task, failure, ticket),
                     interactive,
@@ -850,7 +850,11 @@ class Engine:
         def red(base, changed):
             gates.only_changed(changed, ticket["tests"], "The test step")
             if not changed:
-                raise Reject("No test file was written")
+                test_files = ", ".join(ticket["tests"])
+                raise Reject(
+                    f"No test file was written. The ticket requires changes to: {test_files}. "
+                    f"Write failing tests in those files before any implementation."
+                )
             gates.hygiene(self.work_root, base)
             code, out = sh(ticket["test_cmd"], self.work_root)
             if code == 0:
