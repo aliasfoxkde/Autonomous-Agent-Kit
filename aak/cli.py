@@ -248,7 +248,12 @@ def cmd_climb(args):
         print("\nrecent moves:")
         for move in result["moves"][-5:]:
             status = "accepted" if move["accepted"] else "reverted" if move["reverted"] else "pending"
-            print(f"  [{move['stage']}] {move['dimension']}: {status} ({move['metric_before']:.3f} -> {move['metric_after']:.3f})")
+            before = move["metric_before"]
+            after = move["metric_after"]
+            if before is not None and after is not None:
+                print(f"  [{move['stage']}] {move['dimension']}: {status} ({before:.3f} -> {after:.3f})")
+            else:
+                print(f"  [{move['stage']}] {move['dimension']}: {status}")
     return 0
 
 
