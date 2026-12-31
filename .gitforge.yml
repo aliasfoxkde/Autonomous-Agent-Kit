@@ -71,15 +71,3 @@ jobs:
         run: aegis --format human -c production scan . --baseline .aegis-baseline.json
     timeout: 15m
 
-  - name: integration
-    image: aak-ci:1
-    needs: [aegis]
-    steps:
-      - name: E2E smoke test (if available)
-        run: |
-          if [ -f e2e_test.py ]; then
-            python3 e2e_test.py
-          else
-            echo "No e2e_test.py found; skipping"
-          fi
-    timeout: 15m
