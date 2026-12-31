@@ -204,7 +204,7 @@ def handle_request(request, engine):
                     "iteration": state.iteration,
                     "stage": state.stage,
                     "plateau_count": state.plateau_count,
-                    "moves": memory[-10:],
+                    "moves": [m.to_dict() for m in memory[-10:]],
                 }
             return {
                 "jsonrpc": "2.0",

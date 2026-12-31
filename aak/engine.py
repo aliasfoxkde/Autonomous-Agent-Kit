@@ -679,14 +679,42 @@ class Engine:
                 if interactive:  # keep the human's answers; the next session repairs the file
                     git(self.work_root, "reset", "-q")
                 else:
+                    self._save_partial(name, n, base)
                     self.reset(base)
         return False
+
+    def _save_partial(self, name, n, base):
+        """Copy the agent's changed files to the state dir before a reset destroys them.
+
+        Best-effort: a failure here must never block the reset that gives the next
+        attempt a clean slate. The copy is the only recovery path when a stage
+        exhausts its attempts, so it is worth a logged warning on failure.
+        """
+        try:
+            changed = self.changed(base)
+        except RuntimeError as e:
+            self.log(f"partial progress: could not list changes: {e}")
+            return
+        keep = [f for f in changed if not matches(f, ALWAYS_PROTECTED)]
+        if not keep:
+            return
+        dest = self.home / "partial" / name / f"attempt-{n}"
+        try:
+            for f in keep:
+                src = self.work_root / f
+                if src.is_file():
+                    target = dest / f
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, target)
+        except OSError as e:
+            self.log(f"partial progress: could not save {name} attempt {n}: {e}")
 
     # ---------- planning stages ----------
     def stage(self, name, skill, task, check, **kw):
         if name in self.state["done"]:
             return
         if not self.attempt_step(name, skill, task, check, **kw):
+            self._write_stage_failure(name)
             raise SystemExit(
                 f"Planning stage '{name}' failed every attempt. See logs in {self.home}. "
                 "Nothing later can be built on it."
@@ -694,6 +722,43 @@ class Engine:
         self.commit(f"aak: {name}")
         self.state["done"].append(name)
         self.save()
+
+    def _write_stage_failure(self, name):
+        """Write a consolidated failure report when a planning stage exhausts attempts.
+
+        The per-attempt logs already exist ({name}-{n}.log); this ties them together
+        with the rejection categories and the saved partial progress so a human can
+        recover the work instead of starting over.
+        """
+        events = [e for e in self.read_events() if e.get("step") == name]
+        rejections = [e for e in events if e.get("kind") == "step_rejected"]
+        lines = [
+            f"# Planning stage '{name}' failed",
+            "",
+            f"Rejections: {len(rejections)}",
+            "",
+        ]
+        if rejections:
+            lines.append("## Rejections")
+            lines.extend(
+                f"- attempt {e.get('attempt')}: [{e.get('category')}] {e.get('reason')}"
+                for e in rejections
+            )
+            lines.append("")
+        partial = self.home / "partial" / name
+        if partial.exists():
+            lines.append("## Partial progress")
+            lines.append(f"The agent's work from each attempt is saved under {partial}.")
+            lines.append("")
+        lines.append("## Logs")
+        for n in range(1, len(rejections) + 1):
+            log = self.home / f"{name}-{n}.log"
+            if log.exists():
+                lines.append(f"- {log}")
+        lines.append("")
+        lines.append("Nothing later can be built on this stage. Review the logs and partial")
+        lines.append("progress, fix the cause, then re-run.")
+        (self.home / f"{name}-FAILED.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def docs_stage(self, name, skill, task, rel, check, **kw):
         def gate(_base, changed):

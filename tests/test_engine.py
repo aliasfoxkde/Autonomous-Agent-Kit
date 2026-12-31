@@ -380,6 +380,72 @@ def test_attempt_step_protected_change(eng, monkeypatch):
     assert ok is False
 
 
+def test_save_partial_copies_changed_files(eng, monkeypatch):
+    # The agent writes a file; _save_partial should copy it to the state dir.
+    def fake_agent(*a, **k):
+        _write(eng.work_root, "docs/notes.md", "# Notes\n- item\n")
+        raise Reject("gate failed")
+
+    monkeypatch.setattr(eng, "call_agent", fake_agent)
+    ok = eng.attempt_step("test", "implement", "task", lambda base, changed: None, tries=1)
+    assert ok is False
+    # The partial progress should be saved.
+    partial_dir = eng.home / "partial" / "test" / "attempt-1"
+    assert partial_dir.exists()
+    assert (partial_dir / "docs" / "notes.md").exists()
+    content = (partial_dir / "docs" / "notes.md").read_text(encoding="utf-8")
+    assert "item" in content
+
+
+def test_save_partial_skips_protected_files(eng, monkeypatch):
+    # The agent writes a protected file; _save_partial should skip it.
+    def fake_agent(*a, **k):
+        _write(eng.work_root, "aak.toml", "[agent]\ncmd = ['hacked']\n")
+        raise Reject("protected file changed")
+
+    monkeypatch.setattr(eng, "call_agent", fake_agent)
+    ok = eng.attempt_step("test", "implement", "task", lambda base, changed: None, tries=1)
+    assert ok is False
+    # The partial dir should not exist because only protected files were changed.
+    partial_dir = eng.home / "partial" / "test" / "attempt-1"
+    assert not partial_dir.exists()
+
+
+def test_write_stage_failure_creates_report(eng, monkeypatch):
+    # When a stage exhausts attempts, _write_stage_failure should create a report.
+    def fake_agent(*a, **k):
+        raise Reject("always fails")
+
+    monkeypatch.setattr(eng, "call_agent", fake_agent)
+    ok = eng.attempt_step("test", "implement", "task", lambda base, changed: None, tries=2)
+    assert ok is False
+    eng._write_stage_failure("test")
+    report = eng.home / "test-FAILED.md"
+    assert report.exists()
+    content = report.read_text(encoding="utf-8")
+    assert "Planning stage 'test' failed" in content
+    assert "Rejections: 2" in content
+    assert "attempt 1" in content
+    assert "attempt 2" in content
+
+
+def test_write_stage_failure_includes_partial_progress(eng, monkeypatch):
+    # When partial progress exists, the failure report should mention it.
+    def fake_agent(*a, **k):
+        _write(eng.work_root, "docs/notes.md", "# Notes\n- item\n")
+        raise Reject("gate failed")
+
+    monkeypatch.setattr(eng, "call_agent", fake_agent)
+    ok = eng.attempt_step("test", "implement", "task", lambda base, changed: None, tries=1)
+    assert ok is False
+    eng._write_stage_failure("test")
+    report = eng.home / "test-FAILED.md"
+    assert report.exists()
+    content = report.read_text(encoding="utf-8")
+    assert "Partial progress" in content
+    assert "saved under" in content
+
+
 # ---------- locked_ok / escalated ----------
 def test_locked_ok_clean(eng):
     eng.locked_ok()  # no raise
