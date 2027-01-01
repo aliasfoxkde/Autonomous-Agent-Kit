@@ -181,6 +181,11 @@ def run(mode):
     shutil.copytree(
         HERE, project, ignore=shutil.ignore_patterns(".git", "__pycache__", "selftest.py")
     )
+    # Remove the copied test suite: the scaffold gate runs unittest discover in the
+    # project, and the AAK repo's own tests/ would be discovered and fail in CI
+    # (they use pytest fixtures unavailable under unittest). The FAKE agent writes
+    # its own tests/test_smoke.py for the scaffold stage.
+    shutil.rmtree(project / "tests", ignore_errors=True)
     (tmp / "fake.py").write_text(FAKE)
     cmd = json.dumps([sys.executable, str(tmp / "fake.py"), mode])
     toml = (
