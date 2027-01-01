@@ -463,9 +463,9 @@ def test_process_feedback_skips_resolved(cov_eng):
         json.dumps({"category": "bug", "description": "test", "resolution": "fixed"}) + "\n",
     )
     cov_eng.process_feedback()
-    # Should log but not process resolved items
+    # Should log that all items are already processed
     log_text = (cov_eng.home / "aak.log").read_text()
-    assert "Processing" in log_text or "No feedback" in log_text
+    assert "All feedback items already processed" in log_text
 
 
 def test_process_feedback_with_parse_error(cov_eng):

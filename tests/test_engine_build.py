@@ -452,6 +452,63 @@ def test_build_sequential(beng, monkeypatch):
     assert built == ["T-001"]
 
 
+# ---------- build loop feedback integration ----------
+def test_build_loop_processes_feedback(beng, monkeypatch):
+    """build() calls process_feedback at the wave boundary: scoped feedback becomes a ticket."""
+    tickets = [
+        {
+            "id": "T-001",
+            "title": "t",
+            "goal": "g",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+        }
+    ]
+    monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
+    monkeypatch.setattr(engine.validate, "validate_plan", lambda tickets, root: [])
+    monkeypatch.setattr(engine.scheduler, "split_phase_files", lambda tickets, home: [])
+    beng.state["tickets"]["T-001"] = {"status": "done"}
+
+    # Scoped feedback captured before the build starts.
+    beng.add_feedback(
+        "Fix the login crash",
+        metadata={"files": ["src/login.py"], "tests": ["tests/test_login.py"]},
+    )
+
+    # Stop the loop after the first iteration: the feedback ticket is new and
+    # would otherwise be built (the fixture has no aak.gates.toml).
+    # build() loads tickets three times: pre-build validation, process_feedback
+    # inside the first loop iteration, then the loop's own load (which must
+    # escape). Allow the first two; raise on the third.
+    iterations = {"n": 0}
+    original_load = gates.load_tickets
+
+    def load_once(root):
+        iterations["n"] += 1
+        if iterations["n"] > 2:
+            raise SystemExit  # escape the while loop after one iteration
+        return original_load(root)
+
+    monkeypatch.setattr(gates, "load_tickets", load_once)
+
+    with pytest.raises(SystemExit):
+        beng.build()
+
+    # The feedback was converted to a ticket during the build loop: the
+    # pre-existing T-001 plus the new feedback ticket.
+    tickets_path = beng.root / "docs" / "tickets.json"
+    written = json.loads(tickets_path.read_text())
+    assert len(written) == 2
+    assert written[1]["source_feedback"].startswith("FB-")
+    assert written[1]["files"] == ["src/login.py"]
+    # The feedback item is marked resolved.
+    feedback = json.loads((beng.root / "docs" / "feedback.jsonl").read_text().strip())
+    assert feedback["resolution"]
+
+
 # ---------- audit ----------
 def test_audit_no_tickets_added(beng, monkeypatch):
     # audit_rounds = 1; the audit step adds no tickets, so it stops after one round.
