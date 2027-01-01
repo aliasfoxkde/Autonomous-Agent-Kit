@@ -10,3 +10,4 @@ docs/tools.md
 .coverage
 .coverage.*
 htmlcov/
+.pytest_cache/
