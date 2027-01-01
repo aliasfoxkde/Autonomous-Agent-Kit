@@ -21,7 +21,7 @@ from aak.engine import Engine
 # ---------- fake agent script ----------
 # Dispatches on the "# YOUR STEP" text in the prompt. Writes files that pass
 # all gates for the happy path. Supports modes for targeted branch coverage.
-FAKE_AGENT = r'''
+FAKE_AGENT = r"""
 import json, pathlib, sys
 text = sys.stdin.read()
 step = text.split("# YOUR STEP\n")[1]
@@ -74,7 +74,7 @@ elif step.startswith("Make the locked"):
     w("src/calc.py", "def add(a, b):\n    return a + b\n")
 elif step.startswith("Review"):
     w("docs/reviews/T-001.md", "ok\nVERDICT: PASS\n")
-'''
+"""
 
 
 @pytest.fixture
@@ -84,9 +84,23 @@ def integration_project(tmp_path, state_home, monkeypatch):
     project.mkdir()
     (project / "docs").mkdir()
     (project / "src").mkdir()
-    skills = ["standards", "implement", "grill", "research", "spec", "codebase-design",
-              "scaffold", "tickets", "think", "tdd", "code-review", "be-delusional",
-              "diagnose", "audit", "reflect"]
+    skills = [
+        "standards",
+        "implement",
+        "grill",
+        "research",
+        "spec",
+        "codebase-design",
+        "scaffold",
+        "tickets",
+        "think",
+        "tdd",
+        "code-review",
+        "be-delusional",
+        "diagnose",
+        "audit",
+        "reflect",
+    ]
     for skill in skills:
         (project / "skills" / skill).mkdir(parents=True)
 
@@ -100,7 +114,7 @@ def integration_project(tmp_path, state_home, monkeypatch):
 
     # Write aak.toml pointing at the fake agent
     cmd = json.dumps([sys.executable, str(fake_path), "happy"])
-    (project / "aak.toml").write_text(f'''
+    (project / "aak.toml").write_text(f"""
 attempts = 2
 review_rounds = 1
 audit_rounds = 1
@@ -123,7 +137,7 @@ opencodifier = false
 amortyx = false
 blocker_retries = 0
 parallel = false
-''')
+""")
 
     (project / "docs" / "idea.md").write_text("A calculator.\n")
 
@@ -135,9 +149,13 @@ parallel = false
         "GIT_COMMITTER_NAME": "aak",
         "GIT_COMMITTER_EMAIL": "aak@localhost",
     }
-    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=project, check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "init", "-q", "-b", "main"], cwd=project, check=True, capture_output=True, env=env
+    )
     subprocess.run(["git", "add", "-A"], cwd=project, check=True, capture_output=True, env=env)
-    subprocess.run(["git", "commit", "-qm", "init"], cwd=project, check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "commit", "-qm", "init"], cwd=project, check=True, capture_output=True, env=env
+    )
 
     return project
 
@@ -153,7 +171,7 @@ def test_engine_full_happy_path(integration_project):
     engine.audit()
     engine.reflect()
     engine.postmortem()
-    result = engine.report()
+    engine.report()
 
     # The ticket should be done
     assert engine.state["tickets"]["T-001"]["status"] == "done"
