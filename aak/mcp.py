@@ -119,6 +119,53 @@ def handle_request(request, engine):
                         "description": "Get pending requests from the inbox",
                         "inputSchema": {"type": "object", "properties": {}},
                     },
+                    {
+                        "name": "submit_feedback",
+                        "description": "Submit user feedback (quality, performance, accuracy, "
+                        "security, ...) to docs/feedback.jsonl. Feedback is captured "
+                        "deterministically; scoped feedback (metadata.files + metadata.tests) "
+                        "becomes a ticket in the next build cycle. Submitting the same "
+                        "description twice is idempotent.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "description": {
+                                    "type": "string",
+                                    "description": "What is wrong, in your words",
+                                },
+                                "category": {
+                                    "type": "string",
+                                    "description": "quality, performance, accuracy, security, ...",
+                                },
+                                "severity": {
+                                    "type": "string",
+                                    "description": "critical, high, medium, low",
+                                },
+                                "ticket": {
+                                    "type": "string",
+                                    "description": "The ticket the feedback is about (optional)",
+                                },
+                                "lesson": {
+                                    "type": "string",
+                                    "description": "What could have been done better",
+                                },
+                                "system_improvement": {
+                                    "type": "string",
+                                    "description": "How the kit itself should change",
+                                },
+                                "metadata": {
+                                    "type": "object",
+                                    "description": "Optional scope: files, tests, test_cmd",
+                                },
+                            },
+                            "required": ["description"],
+                        },
+                    },
+                    {
+                        "name": "feedback",
+                        "description": "Get unresolved feedback items from docs/feedback.jsonl",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    },
                 ]
             },
         }
@@ -226,6 +273,58 @@ def handle_request(request, engine):
                         {
                             "type": "text",
                             "text": json.dumps(record, indent=2),
+                        }
+                    ]
+                },
+            }
+
+        if tool_name == "submit_feedback":
+            description = arguments.get("description")
+            if not description:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "description required"},
+                }
+            try:
+                item = engine.add_feedback(
+                    description,
+                    category=arguments.get("category", "quality"),
+                    severity=arguments.get("severity", "medium"),
+                    ticket=arguments.get("ticket"),
+                    lesson=arguments.get("lesson", ""),
+                    system_improvement=arguments.get("system_improvement", ""),
+                    metadata=arguments.get("metadata"),
+                )
+            except ValueError as e:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": str(e)},
+                }
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(item, indent=2),
+                        }
+                    ]
+                },
+            }
+
+        if tool_name == "feedback":
+            items = engine.get_feedback()
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(items, indent=2),
                         }
                     ]
                 },

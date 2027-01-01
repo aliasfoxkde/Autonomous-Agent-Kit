@@ -533,6 +533,27 @@ def main(argv=None):
     sub.add_parser("status", help="show planning and ticket progress")
     p_feedback = sub.add_parser("feedback", help="process user feedback from docs/feedback.jsonl")
     p_feedback.add_argument("--path", help="project directory (default: cwd)")
+    p_feedback.add_argument(
+        "--add",
+        metavar="TEXT",
+        help="append feedback instead of processing; TEXT is the description",
+    )
+    p_feedback.add_argument("--category", default="quality", help="category for --add")
+    p_feedback.add_argument("--severity", default="medium", help="severity for --add")
+    p_feedback.add_argument("--ticket", help="ticket the feedback is about (for --add)")
+    p_feedback.add_argument("--lesson", default="", help="what could have been done better")
+    p_feedback.add_argument(
+        "--system-improvement",
+        default="",
+        help="how the kit itself should change",
+    )
+    p_feedback.add_argument(
+        "--files",
+        nargs="*",
+        help="scope: files the feedback is about (with --tests, makes it ticket-able)",
+    )
+    p_feedback.add_argument("--tests", nargs="*", help="scope: tests covering the feedback")
+    p_feedback.add_argument("--list", action="store_true", help="list unresolved feedback items")
     p_reflect = sub.add_parser("reflect", help="analyze run events and extract lessons")
     p_reflect.add_argument("--path", help="project directory (default: cwd)")
     p_retry = sub.add_parser("retry", help="reopen a blocked ticket")
@@ -691,6 +712,39 @@ def main(argv=None):
             args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
         ).resolve()
         engine = Engine(root)
+        if getattr(args, "add", None):
+            metadata = {}
+            if getattr(args, "files", None):
+                metadata["files"] = args.files
+            if getattr(args, "tests", None):
+                metadata["tests"] = args.tests
+            item = engine.add_feedback(
+                args.add,
+                category=args.category,
+                severity=args.severity,
+                ticket=args.ticket,
+                lesson=args.lesson,
+                system_improvement=args.system_improvement,
+                metadata=metadata or None,
+            )
+            print(f"Feedback captured: {item['id']}")
+            print(f"Description: {item['description']}")
+            if metadata:
+                print("Scope recorded: the feedback can become a ticket.")
+            else:
+                print("No scope (files/tests): it stays unresolved until scoped.")
+            return 0
+        if getattr(args, "list", False):
+            items = engine.get_feedback()
+            if not items:
+                print("No unresolved feedback.")
+                return 0
+            print(f"{len(items)} unresolved feedback item(s):")
+            for item in items:
+                print(
+                    f"  [{item.get('id', '?')}] ({item.get('category', '?')}) {item.get('description', '')[:80]}"
+                )
+            return 0
         engine.process_feedback()
         return 0
     if command == "request":

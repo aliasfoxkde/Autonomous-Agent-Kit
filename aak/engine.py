@@ -1,6 +1,7 @@
 """The state machine. The driver decides what happens next; the model only does one step."""
 
 import contextlib
+import hashlib
 import json
 import shutil
 import subprocess
@@ -274,6 +275,7 @@ class Engine:
         # Write the updated tickets back.
         if created_tickets:
             tickets_path = self.root / "docs" / "tickets.json"
+            tickets_path.parent.mkdir(parents=True, exist_ok=True)
             tickets_path.write_text(json.dumps(existing_tickets, indent=2) + "\n", encoding="utf-8")
             self.log(
                 f"inbox drained: created {len(created_tickets)} tickets: {', '.join(created_tickets)}"
@@ -1276,9 +1278,11 @@ class Engine:
             self.log(f"phase {phase}: wrote {count} tickets to {path}")
 
         while True:
-            # Drain the request inbox at each step boundary to ensure no request is dropped.
-            # This is deterministic: requests are captured by submit_request() and processed here.
+            # Drain the request inbox and process feedback at each step boundary so
+            # neither user requests nor feedback are dropped. Both are deterministic:
+            # captured by submit_request()/add_feedback() and processed here.
             self.drain_inbox()
+            self.process_feedback()
 
             tickets = gates.load_tickets(self.root)
             status = self.state["tickets"]
@@ -1507,6 +1511,80 @@ class Engine:
                 return
             self.build()
 
+    def add_feedback(
+        self,
+        description,
+        category="quality",
+        severity="medium",
+        ticket=None,
+        lesson="",
+        system_improvement="",
+        metadata=None,
+    ):
+        """Append one feedback item to docs/feedback.jsonl. Deterministic capture.
+
+        The id is derived from the normalized description, so submitting the
+        same feedback twice is idempotent: the second submit returns the
+        existing item instead of creating a duplicate.
+        """
+        if not description or not description.strip():
+            raise ValueError("feedback description is required")
+        feedback_path = self.root / "docs" / "feedback.jsonl"
+        feedback_path.parent.mkdir(parents=True, exist_ok=True)
+        normalized = inbox._normalize(description)
+        digest = hashlib.sha256(normalized.encode()).hexdigest()[:8]
+        feedback_id = f"FB-{digest}"
+        # Idempotent: an item with this id already exists.
+        if feedback_path.exists():
+            for line in feedback_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if item.get("id") == feedback_id:
+                    self.log(f"feedback {feedback_id} already captured; skipping duplicate")
+                    return item
+        item = {
+            "id": feedback_id,
+            "timestamp": time.time(),
+            "ticket": ticket,
+            "category": category,
+            "severity": severity,
+            "description": description.strip(),
+            "resolution": "",
+            "lesson": lesson,
+            "system_improvement": system_improvement,
+        }
+        if metadata:
+            item["metadata"] = metadata
+        with self._lock, feedback_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(item) + "\n")
+        self.event("feedback_submitted", feedback_id=feedback_id, category=category)
+        self.log(f"feedback captured: {feedback_id} ({description.strip()[:60]}...)")
+        return item
+
+    def get_feedback(self, unresolved_only=True):
+        """Return feedback items from docs/feedback.jsonl. Malformed lines are skipped."""
+        feedback_path = self.root / "docs" / "feedback.jsonl"
+        if not feedback_path.exists():
+            return []
+        items = []
+        for line in feedback_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            if unresolved_only and item.get("resolution"):
+                continue
+            items.append(item)
+        return items
+
     def process_feedback(self):
         """Process user feedback from docs/feedback.jsonl and create tickets.
 
@@ -1615,6 +1693,7 @@ class Engine:
         # Write the updated tickets back.
         if created_tickets:
             tickets_path = self.root / "docs" / "tickets.json"
+            tickets_path.parent.mkdir(parents=True, exist_ok=True)
             tickets_path.write_text(json.dumps(existing_tickets, indent=2) + "\n", encoding="utf-8")
             self.log(
                 f"feedback processed: created {len(created_tickets)} tickets: {', '.join(created_tickets)}"
