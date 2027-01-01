@@ -44,22 +44,20 @@ def test_capacity_halved_when_io_pressure_high():
 
 def test_capacity_stacked_penalties():
     # load 32/16 -> 8, memory low -> 4, io high -> 2.
-    result = resources.capacity(
-        _probe(load1=32.0, mem_available_mb=512, io_pressure_avg10=25.0)
-    )
+    result = resources.capacity(_probe(load1=32.0, mem_available_mb=512, io_pressure_avg10=25.0))
     assert result == 2
 
 
 def test_capacity_minimum_one():
-    result = resources.capacity(
-        _probe(load1=1000.0, mem_available_mb=1, io_pressure_avg10=99.0)
-    )
+    result = resources.capacity(_probe(load1=1000.0, mem_available_mb=1, io_pressure_avg10=99.0))
     assert result == 1
 
 
 def test_capacity_none_values_treated_as_fine():
     # None means "unknown" -> no penalty.
-    assert resources.capacity(_probe(load1=None, mem_available_mb=None, io_pressure_avg10=None)) == 16
+    assert (
+        resources.capacity(_probe(load1=None, mem_available_mb=None, io_pressure_avg10=None)) == 16
+    )
 
 
 # --- route ---
@@ -107,7 +105,10 @@ def test_storage_small_file_goes_bulk_when_local_full():
 
 
 def test_storage_small_file_local_when_no_bulk():
-    assert resources.storage_route(10, _probe(disk_free_local_mb=500, disk_free_bulk_mb=None)) == "local"
+    assert (
+        resources.storage_route(10, _probe(disk_free_local_mb=500, disk_free_bulk_mb=None))
+        == "local"
+    )
 
 
 def test_storage_large_file_goes_bulk():

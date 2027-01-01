@@ -334,6 +334,7 @@ def test_vision_dominant_colors_oserror(tmp_path, monkeypatch):
 
 def test_vision_dominant_colors_zlib_error(tmp_path):
     """dominant_colors returns [] on zlib.error (line 136)."""
+
     # Build a PNG with invalid IDAT data (not valid zlib).
     def chunk(ctype, data):
         return (
@@ -347,10 +348,7 @@ def test_vision_dominant_colors_zlib_error(tmp_path):
     # Invalid zlib data in IDAT.
     bad_idat = b"\xff" * 50
     png_data = (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", bad_idat)
-        + chunk(b"IEND", b"")
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", bad_idat) + chunk(b"IEND", b"")
     )
     p = tmp_path / "bad.png"
     p.write_bytes(png_data)
@@ -415,7 +413,14 @@ def test_scheduler_wave_group_limit_break():
     """schedule_wave breaks when wave reaches the limit (line 155)."""
     # Create many tickets in different groups to exceed the limit.
     tickets = [
-        {"id": f"T-{i:03d}", "phase": 1, "priority": "P2", "depends": [], "files": [f"f{i}.py"], "complexity": "S"}
+        {
+            "id": f"T-{i:03d}",
+            "phase": 1,
+            "priority": "P2",
+            "depends": [],
+            "files": [f"f{i}.py"],
+            "complexity": "S",
+        }
         for i in range(10)
     ]
     cfg = {"enforcement": {"parallel": True, "max_parallel_workers": 2}}

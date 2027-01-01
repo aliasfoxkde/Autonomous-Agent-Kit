@@ -170,16 +170,12 @@ def test_first_principles_flags_no_tests():
 
 
 def test_first_principles_flags_no_assertions():
-    violations = decision.validate_first_principles(
-        _ticket(tests=["t"]), "import os\nx = 1\n"
-    )
+    violations = decision.validate_first_principles(_ticket(tests=["t"]), "import os\nx = 1\n")
     assert any("no assertions" in v for v in violations)
 
 
 def test_first_principles_flags_no_structure():
-    violations = decision.validate_first_principles(
-        _ticket(tests=["t"]), "print('assert here')\n"
-    )
+    violations = decision.validate_first_principles(_ticket(tests=["t"]), "print('assert here')\n")
     assert any("does not start with structure" in v for v in violations)
 
 
@@ -200,7 +196,9 @@ def test_first_principles_guidance_lists_violations():
 
 # ---------- Structure-first enforcement ----------
 def test_structure_first_flags_impl_before_structure():
-    violations = decision.validate_structure_first(_ticket(), "x = compute()\n\n\ndef f():\n    pass\n")
+    violations = decision.validate_structure_first(
+        _ticket(), "x = compute()\n\n\ndef f():\n    pass\n"
+    )
     assert any("implementation before structure" in v for v in violations)
 
 

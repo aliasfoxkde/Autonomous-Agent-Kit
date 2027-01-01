@@ -270,17 +270,20 @@ class TestResourceSchedulingCoverage:
 class TestReportGenerationCoverage:
     def test_report_with_amortyx(self, engine_project, monkeypatch):
         # Fix the spec.md format for requirement_ids (must be at start of line)
-        _write(engine_project, "docs/spec.md", "# Spec\n\n- R-001: Test requirement\n  Accept: Tests pass\n")
+        _write(
+            engine_project,
+            "docs/spec.md",
+            "# Spec\n\n- R-001: Test requirement\n  Accept: Tests pass\n",
+        )
         eng = Engine(engine_project)
+
         # Mock amortyx to be available
         def mock_amortyx_audit(root, window="7d"):
             return {
                 "total_requests": 100,
                 "total_baseline_input_tokens": 10000,
                 "total_input_tokens_saved": 5000,
-                "top_sinks": [
-                    {"model": "test-model", "saved": 5000, "requests": 100}
-                ],
+                "top_sinks": [{"model": "test-model", "saved": 5000, "requests": 100}],
             }
 
         monkeypatch.setattr(gates, "amortyx_audit_summary", mock_amortyx_audit)
@@ -292,7 +295,11 @@ class TestReportGenerationCoverage:
 
     def test_report_with_cache_stats(self, engine_project):
         # Fix the spec.md format for requirement_ids
-        _write(engine_project, "docs/spec.md", "# Spec\n\n- R-001: Test requirement\n  Accept: Tests pass\n")
+        _write(
+            engine_project,
+            "docs/spec.md",
+            "# Spec\n\n- R-001: Test requirement\n  Accept: Tests pass\n",
+        )
         eng = Engine(engine_project)
         # Mock cache stats - cache is imported from aak.cache in engine.py
         from aak import cache as cache_module
@@ -309,7 +316,11 @@ class TestReportGenerationCoverage:
 
     def test_report_with_partial_deliveries(self, engine_project, state_home):
         # Fix the spec.md format for requirement_ids
-        _write(engine_project, "docs/spec.md", "# Spec\n\n- R-001: Test requirement\n  Accept: Tests pass\n")
+        _write(
+            engine_project,
+            "docs/spec.md",
+            "# Spec\n\n- R-001: Test requirement\n  Accept: Tests pass\n",
+        )
         eng = Engine(engine_project)
         # Add a partial delivery event
         events_file = state_home / "events.jsonl"

@@ -20,6 +20,7 @@ from aak import accelerator, api, browser, mcp, model3d, sandbox, vision
 # ---------- helpers ----------
 def _png(width: int, height: int, color: tuple[int, int, int] = (255, 255, 255)) -> bytes:
     """Build a minimal valid 8-bit RGB PNG of the given size and solid color."""
+
     def chunk(ctype: bytes, data: bytes) -> bytes:
         return (
             struct.pack(">I", len(data))
@@ -33,12 +34,7 @@ def _png(width: int, height: int, color: tuple[int, int, int] = (255, 255, 255))
     for _ in range(height):
         raw += b"\x00" + bytes(color) * width
     idat = zlib.compress(raw)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", idat)
-        + chunk(b"IEND", b"")
-    )
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 # ---------- accelerator ----------
@@ -63,6 +59,7 @@ def test_accelerator_call_bool_no_lib(monkeypatch):
 
 def test_accelerator_with_mock_lib(monkeypatch):
     """Mock a loaded library: JSON and bool calls round-trip."""
+
     class FakeLib:
         def __init__(self):
             self.freed = []
@@ -421,9 +418,7 @@ def test_mcp_main_processes_lines(monkeypatch, git_project):
     (git_project / "aak.toml").write_text('[agent]\ncmd = ["echo"]\n', encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["mcp", str(git_project)])
     # Each list element is one line read from stdin.
-    monkeypatch.setattr(
-        "sys.stdin", [json.dumps({"method": "initialize", "id": 1}), "not json"]
-    )
+    monkeypatch.setattr("sys.stdin", [json.dumps({"method": "initialize", "id": 1}), "not json"])
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     mcp.main()
@@ -537,7 +532,10 @@ def test_api_post_triage_resolve(api_engine):
     api.APIHandler.engine = api_engine
     api_engine.queue_triage("T-001", "failed")
     _, body = _api_request(
-        api.APIHandler, "do_POST", "/api/triage/resolve", {"ticket_id": "T-001", "resolution": "fixed"}
+        api.APIHandler,
+        "do_POST",
+        "/api/triage/resolve",
+        {"ticket_id": "T-001", "resolution": "fixed"},
     )
     assert json.loads(body)["resolved"] == "T-001"
 
@@ -642,7 +640,14 @@ def test_browser_fetch_png_unavailable(monkeypatch, tmp_path):
 # ---------- vision: JPEG / ocr available / edge cases ----------
 def _jpeg(width: int, height: int) -> bytes:
     """Build a minimal JPEG with a SOF0 marker carrying the dimensions."""
-    sof = b"\xff\xc0" + struct.pack(">H", 17) + b"\x08" + struct.pack(">HH", height, width) + b"\x03" + b"\x00" * 9
+    sof = (
+        b"\xff\xc0"
+        + struct.pack(">H", 17)
+        + b"\x08"
+        + struct.pack(">HH", height, width)
+        + b"\x03"
+        + b"\x00" * 9
+    )
     return b"\xff\xd8" + sof + b"\xff\xd9"
 
 
@@ -794,4 +799,3 @@ def test_accelerator_atomicity_fn_missing(monkeypatch):
     lib = types.SimpleNamespace()
     monkeypatch.setattr(accelerator, "_LIB", lib)
     assert accelerator.atomicity_score_rust(1, 1, 5, "S") is None
-

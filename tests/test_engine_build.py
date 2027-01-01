@@ -93,6 +93,7 @@ def beng(build_project):
 def test_stage_skips_when_done(beng):
     beng.state["done"].append("grill")
     called = []
+
     def fake_attempt(*a, **k):
         called.append(1)
         return True
@@ -105,8 +106,10 @@ def test_stage_skips_when_done(beng):
 def test_stage_runs_and_commits(beng, monkeypatch):
     beng.attempt_step = lambda *a, **k: True
     committed = []
+
     def _commit(msg):
         committed.append(msg)
+
     beng.commit = _commit
     beng.stage("grill", "grill", "task", lambda b, c: None)
     assert "grill" in beng.state["done"]
@@ -179,20 +182,35 @@ def test_plan_runs_all_stages(beng, monkeypatch):
 
 # ---------- verify_ticket_done ----------
 def test_verify_ticket_done_tests_fail(beng, monkeypatch):
-    ticket = {"id": "T-001", "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest"}
+    ticket = {
+        "id": "T-001",
+        "files": ["src/a.py"],
+        "tests": ["tests/test_a.py"],
+        "test_cmd": "pytest",
+    }
     monkeypatch.setattr(engine, "sh", lambda cmd, cwd: (1, "fail"))
     assert beng.verify_ticket_done(ticket, beng.head()) is False
 
 
 def test_verify_ticket_done_no_files_touched(beng, monkeypatch):
-    ticket = {"id": "T-001", "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest"}
+    ticket = {
+        "id": "T-001",
+        "files": ["src/a.py"],
+        "tests": ["tests/test_a.py"],
+        "test_cmd": "pytest",
+    }
     monkeypatch.setattr(engine, "sh", lambda cmd, cwd: (0, "pass"))
     monkeypatch.setattr(beng, "changed", lambda base: [])
     assert beng.verify_ticket_done(ticket, beng.head()) is False
 
 
 def test_verify_ticket_done_partial_delivery(beng, monkeypatch):
-    ticket = {"id": "T-001", "files": ["src/a.py", "src/b.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest"}
+    ticket = {
+        "id": "T-001",
+        "files": ["src/a.py", "src/b.py"],
+        "tests": ["tests/test_a.py"],
+        "test_cmd": "pytest",
+    }
     monkeypatch.setattr(engine, "sh", lambda cmd, cwd: (0, "pass"))
     # Only one of two named files touched.
     monkeypatch.setattr(beng, "changed", lambda base: ["src/a.py"])
@@ -200,7 +218,12 @@ def test_verify_ticket_done_partial_delivery(beng, monkeypatch):
 
 
 def test_verify_ticket_done_success(beng, monkeypatch):
-    ticket = {"id": "T-001", "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest"}
+    ticket = {
+        "id": "T-001",
+        "files": ["src/a.py"],
+        "tests": ["tests/test_a.py"],
+        "test_cmd": "pytest",
+    }
     monkeypatch.setattr(engine, "sh", lambda cmd, cwd: (0, "pass"))
     monkeypatch.setattr(beng, "changed", lambda base: ["src/a.py"])
     assert beng.verify_ticket_done(ticket, beng.head()) is True
@@ -264,8 +287,26 @@ def test_split_success(beng, monkeypatch):
             "docs/tickets.json",
             json.dumps(
                 [
-                    {"id": "T-001a", "title": "a", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []},
-                    {"id": "T-001b", "title": "b", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []},
+                    {
+                        "id": "T-001a",
+                        "title": "a",
+                        "goal": "g",
+                        "requirements": [],
+                        "files": [],
+                        "tests": [],
+                        "test_cmd": "pytest",
+                        "depends": [],
+                    },
+                    {
+                        "id": "T-001b",
+                        "title": "b",
+                        "goal": "g",
+                        "requirements": [],
+                        "files": [],
+                        "tests": [],
+                        "test_cmd": "pytest",
+                        "depends": [],
+                    },
                 ]
             ),
         )
@@ -274,10 +315,30 @@ def test_split_success(beng, monkeypatch):
     beng.attempt_step = fake_attempt
     beng.commit = lambda msg: None
     monkeypatch.setattr(gates, "only_changed", lambda changed, rel, msg: None)
-    monkeypatch.setattr(gates, "load_tickets", lambda root: [
-        {"id": "T-001a", "title": "a", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest"},
-        {"id": "T-001b", "title": "b", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest"},
-    ])
+    monkeypatch.setattr(
+        gates,
+        "load_tickets",
+        lambda root: [
+            {
+                "id": "T-001a",
+                "title": "a",
+                "goal": "g",
+                "requirements": [],
+                "files": [],
+                "tests": [],
+                "test_cmd": "pytest",
+            },
+            {
+                "id": "T-001b",
+                "title": "b",
+                "goal": "g",
+                "requirements": [],
+                "files": [],
+                "tests": [],
+                "test_cmd": "pytest",
+            },
+        ],
+    )
     assert beng.split(ticket, tickets) is True
 
 
@@ -344,7 +405,18 @@ def test_build_invalid_plan(beng, monkeypatch):
 
 def test_build_all_done(beng, monkeypatch):
     # One ticket already done: build returns immediately.
-    tickets = [{"id": "T-001", "title": "t", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []}]
+    tickets = [
+        {
+            "id": "T-001",
+            "title": "t",
+            "goal": "g",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+        }
+    ]
     monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
     monkeypatch.setattr(engine.validate, "validate_plan", lambda tickets, root: [])
     monkeypatch.setattr(engine.scheduler, "split_phase_files", lambda tickets, home: [])
@@ -353,7 +425,18 @@ def test_build_all_done(beng, monkeypatch):
 
 
 def test_build_sequential(beng, monkeypatch):
-    tickets = [{"id": "T-001", "title": "t", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []}]
+    tickets = [
+        {
+            "id": "T-001",
+            "title": "t",
+            "goal": "g",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+        }
+    ]
     monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
     monkeypatch.setattr(engine.validate, "validate_plan", lambda tickets, root: [])
     monkeypatch.setattr(engine.scheduler, "split_phase_files", lambda tickets, home: [])
@@ -394,7 +477,17 @@ def test_audit_tickets_added_then_stop(beng, monkeypatch):
     def fake_load(root):
         # After the first audit round, a ticket exists; the second round adds none.
         if calls["n"] >= 1:
-            return [{"id": "T-001", "title": "t", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest"}]
+            return [
+                {
+                    "id": "T-001",
+                    "title": "t",
+                    "goal": "g",
+                    "requirements": [],
+                    "files": [],
+                    "tests": [],
+                    "test_cmd": "pytest",
+                }
+            ]
         return []
 
     monkeypatch.setattr(gates, "load_tickets", fake_load)
@@ -484,7 +577,17 @@ def test_build_ticket_with_escalation(beng, monkeypatch):
     _write(
         beng.work_root,
         "docs/escalations.json",
-        json.dumps([{"id": "T-001", "mode": "leap", "target": "10x", "invariant": "safe", "proof": "tests"}]),
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "mode": "leap",
+                    "target": "10x",
+                    "invariant": "safe",
+                    "proof": "tests",
+                }
+            ]
+        ),
     )
     monkeypatch.setattr(gates, "load_gates", lambda root: {"gate": [], "protected": []})
     monkeypatch.setattr(gates, "only_changed", lambda changed, rel, msg: None)
@@ -495,6 +598,7 @@ def test_build_ticket_with_escalation(beng, monkeypatch):
 
     # Counter-based sh mock: first call (red step) returns failure, subsequent calls (green step) return success.
     sh_calls = {"count": 0}
+
     def fake_sh(cmd, cwd):
         sh_calls["count"] += 1
         if sh_calls["count"] == 1:
@@ -536,6 +640,7 @@ def test_build_ticket_premature_done(beng, monkeypatch):
 
     # Counter-based sh mock: first call (red step) returns failure, subsequent calls (green step) return success.
     sh_calls = {"count": 0}
+
     def fake_sh(cmd, cwd):
         sh_calls["count"] += 1
         if sh_calls["count"] == 1:
@@ -581,4 +686,3 @@ def test_build_wave_parallel_success(beng, monkeypatch):
     result = beng._build_wave_parallel(wave, groups, wave, status, 0)
     assert result is None  # returns None (falsy) only on refusal; success path returns None too
     assert sorted(built) == ["T-001", "T-002"]
-

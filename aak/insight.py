@@ -113,18 +113,22 @@ def detect_io_thrash(output_text):
             evidence = f"file '{file}' mentioned {count} times"
             if file_evidence[file]:
                 evidence += f" (e.g., '{file_evidence[file][0]}')"
-            signals.append({
-                "kind": "io-thrash",
-                "evidence": evidence,
-            })
+            signals.append(
+                {
+                    "kind": "io-thrash",
+                    "evidence": evidence,
+                }
+            )
 
     # Detect explicit repetition phrases
     repetition_matches = _REPETITION_PHRASE.findall(output_text)
     if len(repetition_matches) >= 3:
-        signals.append({
-            "kind": "io-thrash",
-            "evidence": f"repetition phrases detected {len(repetition_matches)} times: {', '.join(repetition_matches[:3])}",
-        })
+        signals.append(
+            {
+                "kind": "io-thrash",
+                "evidence": f"repetition phrases detected {len(repetition_matches)} times: {', '.join(repetition_matches[:3])}",
+            }
+        )
 
     return signals
 

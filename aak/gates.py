@@ -727,7 +727,10 @@ REJECTION_CATEGORIES = [
     ("claims", re.compile(r"Unproven status claims|Forbidden text", re.IGNORECASE)),
     ("hygiene", re.compile(r"hygiene|suppression|stub|skipped", re.IGNORECASE)),
     ("review", re.compile(r"review findings|VERDICT", re.IGNORECASE)),
-    ("io-thrash", re.compile(r"I/O thrash|io-thrash|re-reading|re-writing|thrashing", re.IGNORECASE)),
+    (
+        "io-thrash",
+        re.compile(r"I/O thrash|io-thrash|re-reading|re-writing|thrashing", re.IGNORECASE),
+    ),
 ]
 
 

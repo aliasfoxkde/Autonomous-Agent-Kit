@@ -133,8 +133,16 @@ def test_changed_python_files_git_baseline(git_project):
     _write(git_project, "src/a.py", "x = 1\n")
     _write(git_project, "src/gone.py", "z = 3\n")
     (git_project / "src" / "bad.py").write_bytes(b"\xff\xfe")
-    subprocess.run(["git", "add", "-A"], cwd=git_project, check=True, capture_output=True, env=GIT_ENV)
-    subprocess.run(["git", "commit", "-qm", "add files"], cwd=git_project, check=True, capture_output=True, env=GIT_ENV)
+    subprocess.run(
+        ["git", "add", "-A"], cwd=git_project, check=True, capture_output=True, env=GIT_ENV
+    )
+    subprocess.run(
+        ["git", "commit", "-qm", "add files"],
+        cwd=git_project,
+        check=True,
+        capture_output=True,
+        env=GIT_ENV,
+    )
     # Working-tree changes: modify a.py, delete gone.py, modify bad.py (still invalid utf-8),
     # and touch README.md (non-.py -> skipped by the endswith check)
     _write(git_project, "src/a.py", "x = 1 \n")
@@ -290,7 +298,9 @@ def test_validate_apply_new_failure_introduced(project):
 # ---------- main() CLI ----------
 def test_main_json_report_only_failures(monkeypatch, project, capsys):
     # nested_loop is report-only (fix=None), so the result is fully serializable
-    _write(project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n")
+    _write(
+        project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n"
+    )
     monkeypatch.setattr(sys, "argv", ["quality", str(project), "--json"])
     code = quality.main()
     assert code == 1

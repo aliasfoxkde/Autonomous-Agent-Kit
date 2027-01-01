@@ -116,7 +116,9 @@ class TestValidateFixInIsolationCoverage:
         # Use a command that will timeout (sleep 10 with timeout=1)
         # We can't easily test the actual timeout without mocking, so we test
         # the exception path by using an invalid command that raises.
-        is_valid, output = triage.validate_fix_in_isolation("nonexistent_command_xyz", str(tmp_path))
+        is_valid, output = triage.validate_fix_in_isolation(
+            "nonexistent_command_xyz", str(tmp_path)
+        )
         assert is_valid is False
         assert "Validation failed" in output or "timed out" in output
 

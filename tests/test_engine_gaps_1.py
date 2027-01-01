@@ -122,9 +122,7 @@ def test_enter_worktree_runtime_error_fallback(eng, git_project, monkeypatch):
         call_count["n"] += 1
         if "worktree" in args and "add" in args and call_count["n"] == 1:
             raise RuntimeError("branch already exists")
-        return subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
-        )
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
 
     # We need to patch the git function used by engine
     import aak.engine as engine_mod

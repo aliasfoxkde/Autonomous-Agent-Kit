@@ -129,11 +129,13 @@ At the start of every AAK run, the engine's `lessons()` method includes shared c
 # In engine.lessons():
 shared = knowledge.get_lessons_for_project(self.project)
 for entry in shared:
-    out.append({
-        "category": entry.category,
-        "instruction": entry.instruction,
-        "evidence": f"[shared] {entry.evidence} (seen in {len(entry.projects)} projects)",
-    })
+    out.append(
+        {
+            "category": entry.category,
+            "instruction": entry.instruction,
+            "evidence": f"[shared] {entry.evidence} (seen in {len(entry.projects)} projects)",
+        }
+    )
 ```
 
 Lessons are filtered by relevance:

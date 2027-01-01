@@ -248,9 +248,9 @@ def test_enter_worktree_enabled(engine_project):
     _write(
         engine_project,
         "aak.toml",
-        (engine_project / "aak.toml").read_text(encoding="utf-8").replace(
-            "enabled = false", "enabled = true"
-        ),
+        (engine_project / "aak.toml")
+        .read_text(encoding="utf-8")
+        .replace("enabled = false", "enabled = true"),
     )
     eng = Engine(engine_project)
     eng.home.mkdir(parents=True, exist_ok=True)

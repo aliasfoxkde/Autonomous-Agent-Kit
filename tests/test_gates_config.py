@@ -311,7 +311,9 @@ def test_escalations_rejects_bad_mode(project):
     _write(
         project,
         "docs/escalations.json",
-        json.dumps([{"id": "T-001", "mode": "magic", "target": "10x", "invariant": "x", "proof": "y"}]),
+        json.dumps(
+            [{"id": "T-001", "mode": "magic", "target": "10x", "invariant": "x", "proof": "y"}]
+        ),
     )
     with pytest.raises(Reject, match="mode must be"):
         gates.escalations(project)
@@ -322,7 +324,9 @@ def test_escalations_rejects_vague_target(project):
     _write(
         project,
         "docs/escalations.json",
-        json.dumps([{"id": "T-001", "mode": "leap", "target": "better", "invariant": "x", "proof": "y"}]),
+        json.dumps(
+            [{"id": "T-001", "mode": "leap", "target": "better", "invariant": "x", "proof": "y"}]
+        ),
     )
     with pytest.raises(Reject, match="concrete"):
         gates.escalations(project)
@@ -483,7 +487,14 @@ def test_aegis_incremental_uses_cache(monkeypatch, project):
 
     def fake_scan(root, paths, baseline=None):
         calls["n"] += 1
-        return [{"pattern": "p", "severity": "high", "location": {"file": "src/a.py", "line": 1}, "description": "d"}]
+        return [
+            {
+                "pattern": "p",
+                "severity": "high",
+                "location": {"file": "src/a.py", "line": 1},
+                "description": "d",
+            }
+        ]
 
     monkeypatch.setattr(gates, "aegis_scan", fake_scan)
     first, count = gates.aegis_scan_incremental(project, ["src/a.py"])
