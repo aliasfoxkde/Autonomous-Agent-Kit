@@ -211,7 +211,10 @@ def test_aegis_scan_with_baseline(tmp_path):
         calls.append(cmd)
         return (0, '{"findings": []}')
 
-    with unittest.mock.patch("aak.gates.sh", side_effect=mock_sh):
+    with (
+        unittest.mock.patch("aak.gates.aegis_available", return_value=True),
+        unittest.mock.patch("aak.gates.sh", side_effect=mock_sh),
+    ):
         gates.aegis_scan(tmp_path, ["src/test.py"], baseline="/path/to/baseline.json")
 
     # The command should include the baseline

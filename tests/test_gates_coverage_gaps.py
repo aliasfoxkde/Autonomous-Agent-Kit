@@ -24,26 +24,29 @@ from aak import gates
 
 # ---------- canaries: gate passed with planted defect (276-277) ----------
 def test_canaries_planted_defect(tmp_path):
-    # Create a gate config with a canary that will be planted with a defect
+    """A gate that passes with the planted canary proves nothing: Reject."""
     gates_file = tmp_path / "aak.gates.toml"
     gates_file.write_text(
         """
 [[gate]]
 name = "lint"
-cmd = ["echo", "lint ok"]
+cmd = "true"
 canary_path = "src/canary.py"
+canary_text = "canary"
+
+[[gate]]
+name = "test"
+cmd = "true"
+canary_path = "tests/canary.py"
 canary_text = "canary"
 """,
         encoding="utf-8",
     )
-    # Plant a defect in the canary
-    canary = tmp_path / "src" / "canary.py"
-    canary.parent.mkdir(parents=True, exist_ok=True)
-    canary.write_text("def broken():\n pass\n", encoding="utf-8")
-    # The canaries function should detect the defect and reject
-    # But we need to make the gate pass first, then plant the defect
-    # This is complex; let's skip for now
-    pytest.skip("canaries planted defect test requires complex setup")
+    config = gates.load_gates(tmp_path)
+    with pytest.raises(gates.Reject, match="passed with a planted defect"):
+        gates.canaries(tmp_path, config)
+    # The canary file must be cleaned up even on rejection
+    assert not (tmp_path / "src" / "canary.py").exists()
 
 
 # ---------- load_tickets: priority not P1/P2/P3 (341) ----------
@@ -127,25 +130,59 @@ def test_load_tickets_invalid_files_path(tmp_path):
         gates.load_tickets(tmp_path)
 
 
+def _valid_project(tmp_path):
+    """Minimal valid project: spec.md with an accepted requirement + one valid ticket."""
+    docs = tmp_path / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "spec.md").write_text(
+        "# Spec\n\n- R-001: add two numbers\n  Accept: tests pass\n", encoding="utf-8"
+    )
+    (docs / "tickets.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "title": "add",
+                    "goal": "add two numbers",
+                    "requirements": ["R-001"],
+                    "files": ["src/calc.py"],
+                    "tests": ["tests/test_calc.py"],
+                    "test_cmd": "pytest tests/",
+                    "depends": [],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
 # ---------- escalations: JSONDecodeError (394-395) ----------
 def test_escalations_json_decode_error(tmp_path):
-    # The escalations function first loads tickets, so we need a valid tickets.json
-    # But tickets.json must be a non-empty list, so let's skip this test
-    pytest.skip("escalations json decode error test requires valid tickets.json")
+    _valid_project(tmp_path)
+    (tmp_path / "docs" / "escalations.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(gates.Reject, match="does not parse"):
+        gates.escalations(tmp_path)
 
 
 # ---------- escalations: not-a-list (397) ----------
 def test_escalations_not_a_list(tmp_path):
-    # The escalations function first loads tickets, so we need a valid tickets.json
-    # But tickets.json must be a non-empty list, so let's skip this test
-    pytest.skip("escalations not-a-list test requires valid tickets.json")
+    _valid_project(tmp_path)
+    (tmp_path / "docs" / "escalations.json").write_text('{"id": "T-001"}', encoding="utf-8")
+    with pytest.raises(gates.Reject, match="must be a list"):
+        gates.escalations(tmp_path)
 
 
 # ---------- escalations: proof bar empty problem (414) ----------
 def test_escalations_empty_problem(tmp_path):
-    # The escalations function first loads tickets, so we need a valid tickets.json
-    # But tickets.json must be a non-empty list, so let's skip this test
-    pytest.skip("escalations empty problem test requires valid tickets.json")
+    _valid_project(tmp_path)
+    (tmp_path / "docs" / "escalations.json").write_text(
+        json.dumps(
+            [{"id": "T-002", "mode": "leap", "target": "10x", "invariant": "x", "proof": "y"}]
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(gates.Reject, match="no escalation entry"):
+        gates.escalations(tmp_path)
 
 
 # ---------- aegis_scan: JSONDecodeError (484) ----------
@@ -212,9 +249,21 @@ def test_opencodifier_available(tmp_path):
 
 # ---------- _oc_decide: cache hit (594) ----------
 def test_oc_decide_cache_hit(tmp_path):
-    # This is tested through opencodifier_decide, not directly
-    # Let's skip for now
-    pytest.skip("oc_decide cache hit test requires complex setup")
+    """A cached response is returned without invoking the CLI."""
+    from aak import cache
+
+    request = {"question": "is this fine?"}
+    key = gates.content_key(
+        "opencodifier", gates._tool_version("opencodifier"), json.dumps(request, sort_keys=True)
+    )
+    cache.cache_put(tmp_path, key, {"decision": "yes", "confidence": 0.9})
+    with (
+        unittest.mock.patch("aak.gates.opencodifier_available", return_value=True),
+        unittest.mock.patch("aak.gates.sh") as mock_sh,
+    ):
+        result = gates._oc_decide(request, tmp_path)
+    assert result == {"decision": "yes", "confidence": 0.9}
+    mock_sh.assert_not_called()
 
 
 # ---------- _oc_decide: code != 0 (601-602) ----------
@@ -247,9 +296,11 @@ def test_amortyx_available(tmp_path):
 
 # ---------- postmortem_analysis: partial_delivery event (768) ----------
 def test_postmortem_analysis_partial_delivery(tmp_path):
-    # This is tested through postmortem_analysis, not directly
-    # Let's skip for now
-    pytest.skip("postmortem_analysis partial_delivery test requires complex setup")
+    events = [
+        {"kind": "partial_delivery", "ticket": "T-001", "missing": ["tests/test_calc.py"]},
+    ]
+    result = gates.postmortem_analysis(events)
+    assert result["partial_deliveries"] == [{"ticket": "T-001", "missing": ["tests/test_calc.py"]}]
 
 
 # ---------- validate_decision_framework: code does not start with structure (1237) ----------
