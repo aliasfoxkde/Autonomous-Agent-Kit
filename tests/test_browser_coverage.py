@@ -40,9 +40,7 @@ def test_fetch_markdown_oserror(monkeypatch):
 
 def test_fetch_markdown_nonzero(monkeypatch):
     _available(monkeypatch)
-    monkeypatch.setattr(
-        browser.subprocess, "run", lambda *a, **k: _Result(1, "")
-    )
+    monkeypatch.setattr(browser.subprocess, "run", lambda *a, **k: _Result(1, ""))
     assert browser.fetch_markdown("http://x") is None
 
 
@@ -57,9 +55,7 @@ def test_fetch_html_timeout(monkeypatch):
 
 def test_fetch_html_success(monkeypatch):
     _available(monkeypatch)
-    monkeypatch.setattr(
-        browser.subprocess, "run", lambda *a, **k: _Result(0, "<html/>")
-    )
+    monkeypatch.setattr(browser.subprocess, "run", lambda *a, **k: _Result(0, "<html/>"))
     assert browser.fetch_html("http://x") == "<html/>"
 
 
@@ -74,9 +70,7 @@ def test_fetch_json_oserror(monkeypatch):
 
 def test_fetch_json_nonzero(monkeypatch):
     _available(monkeypatch)
-    monkeypatch.setattr(
-        browser.subprocess, "run", lambda *a, **k: _Result(2, "")
-    )
+    monkeypatch.setattr(browser.subprocess, "run", lambda *a, **k: _Result(2, ""))
     assert browser.fetch_json("http://x") is None
 
 
@@ -97,9 +91,7 @@ def test_fetch_png_oserror(monkeypatch, tmp_path):
 
 def test_fetch_png_nonzero_with_output(monkeypatch, tmp_path):
     _available(monkeypatch)
-    monkeypatch.setattr(
-        browser.subprocess, "run", lambda *a, **k: _Result(1, b"partial")
-    )
+    monkeypatch.setattr(browser.subprocess, "run", lambda *a, **k: _Result(1, b"partial"))
     out = tmp_path / "shot.png"
     assert browser.fetch_png("http://x", out) is False
     assert not out.exists()
@@ -107,9 +99,7 @@ def test_fetch_png_nonzero_with_output(monkeypatch, tmp_path):
 
 def test_fetch_png_creates_parent_dirs(monkeypatch, tmp_path):
     _available(monkeypatch)
-    monkeypatch.setattr(
-        browser.subprocess, "run", lambda *a, **k: _Result(0, b"\x89PNG")
-    )
+    monkeypatch.setattr(browser.subprocess, "run", lambda *a, **k: _Result(0, b"\x89PNG"))
     out = tmp_path / "deep" / "nested" / "shot.png"
     assert browser.fetch_png("http://x", out) is True
     assert out.read_bytes() == b"\x89PNG"

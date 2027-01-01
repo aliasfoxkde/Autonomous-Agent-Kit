@@ -574,12 +574,18 @@ class Engine:
                 ticket, self.cfg["agent"].get("timeout_seconds", 3600)
             )
         # I/O thrashing detection: track file digests across attempts to detect oscillation.
-        digest_history: dict[str, list[str]] = {}  # file -> [digest_at_attempt_1, digest_at_attempt_2, ...]
+        digest_history: dict[
+            str, list[str]
+        ] = {}  # file -> [digest_at_attempt_1, digest_at_attempt_2, ...]
         for n in range(1, limit + 1):
             self.log(f"{name}: attempt {n}/{limit}")
             before = self.protected_snapshot()
             try:
-                use = "diagnose" if failure and n == limit and skill in ("implement", "tdd") else skill
+                use = (
+                    "diagnose"
+                    if failure and n == limit and skill in ("implement", "tdd")
+                    else skill
+                )
                 self.call_agent(
                     self.prompt(use, task, failure, ticket),
                     interactive,
@@ -1184,9 +1190,7 @@ class Engine:
             phase_tickets = [t for _, pt in phases if _ == current_phase for t in pt]
             probe_data = resources.probe()
             cap = resources.capacity(probe_data)
-            wave, wave_groups = scheduler.schedule_wave(
-                phase_tickets, done, self.cfg, capacity=cap
-            )
+            wave, wave_groups = scheduler.schedule_wave(phase_tickets, done, self.cfg, capacity=cap)
             if not wave:
                 return  # no ready tickets in this phase (all blocked or waiting on deps)
             self.event(

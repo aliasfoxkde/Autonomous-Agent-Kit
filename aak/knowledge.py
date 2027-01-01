@@ -49,6 +49,7 @@ def knowledge_base_dir() -> Path:
     Respects AAK_STATE_HOME for testing isolation.
     """
     import os
+
     base = Path(os.environ.get("AAK_STATE_HOME", Path.home() / ".aak")) / "shared"
     base.mkdir(parents=True, exist_ok=True)
     return base

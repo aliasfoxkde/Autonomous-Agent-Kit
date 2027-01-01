@@ -104,9 +104,7 @@ class TestExtractInsightsCoverage:
         # Create a log file with extractable knowledge
         log_file = tmp_path / "test.log"
         log_file.write_text(
-            "ERROR: something failed\n"
-            "ERROR: something failed\n"
-            "ERROR: something failed\n",
+            "ERROR: something failed\nERROR: something failed\nERROR: something failed\n",
             encoding="utf-8",
         )
         result = gc.extract_insights(tmp_path)

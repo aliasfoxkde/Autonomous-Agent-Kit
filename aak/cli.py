@@ -207,7 +207,11 @@ def cmd_install(args):
             else pathlib.Path.home() / ".agents" / "personas"
         )
     else:  # project
-        project_root = pathlib.Path(args.path).resolve() if hasattr(args, "path") and args.path else pathlib.Path.cwd()
+        project_root = (
+            pathlib.Path(args.path).resolve()
+            if hasattr(args, "path") and args.path
+            else pathlib.Path.cwd()
+        )
         skills_dir = project_root / ".aak" / "skills"
         personas_dir = project_root / ".aak" / "personas"
     for name in ("skills", "personas"):
@@ -252,16 +256,24 @@ def cmd_climb(args):
         dry_run=args.dry_run,
         engine=engine,
     )
-    print(f"climb: baseline={result['baseline']:.3f} current={result['current']:.3f} best={result['best']:.3f}")
-    print(f"iterations: {result['iterations']} moves: {result['summary']['moves']} accepted: {result['summary']['accepted']} reverted: {result['summary']['reverted']}")
+    print(
+        f"climb: baseline={result['baseline']:.3f} current={result['current']:.3f} best={result['best']:.3f}"
+    )
+    print(
+        f"iterations: {result['iterations']} moves: {result['summary']['moves']} accepted: {result['summary']['accepted']} reverted: {result['summary']['reverted']}"
+    )
     if result["moves"]:
         print("\nrecent moves:")
         for move in result["moves"][-5:]:
-            status = "accepted" if move["accepted"] else "reverted" if move["reverted"] else "pending"
+            status = (
+                "accepted" if move["accepted"] else "reverted" if move["reverted"] else "pending"
+            )
             before = move["metric_before"]
             after = move["metric_after"]
             if before is not None and after is not None:
-                print(f"  [{move['stage']}] {move['dimension']}: {status} ({before:.3f} -> {after:.3f})")
+                print(
+                    f"  [{move['stage']}] {move['dimension']}: {status} ({before:.3f} -> {after:.3f})"
+                )
             else:
                 print(f"  [{move['stage']}] {move['dimension']}: {status}")
 
@@ -594,12 +606,17 @@ def main(argv=None):
         "--dry-run", action="store_true", help="report what would be deleted without deleting"
     )
     p_gc.add_argument(
-        "--max-age-days", type=float, default=7.0, help="minimum age in days for stale state (default: 7)"
+        "--max-age-days",
+        type=float,
+        default=7.0,
+        help="minimum age in days for stale state (default: 7)",
     )
     p_gc.add_argument("--path", help="state home directory (default: $AAK_STATE_HOME or ~/.aak)")
     sub.add_parser("resources", help="show live host capacity and work-class routing")
     sub.add_parser("completeness", help="check whether the project is feature-complete")
-    sub.add_parser("visual-check", help="run visual quality checks (contrast, accessibility, layout)")
+    sub.add_parser(
+        "visual-check", help="run visual quality checks (contrast, accessibility, layout)"
+    )
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -631,7 +648,9 @@ def main(argv=None):
     if command == "completeness":
         from . import climb
 
-        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        root = pathlib.Path(
+            args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
+        ).resolve()
         report = climb.completeness_report(root)
         if report["complete"]:
             print("COMPLETE: no unfinished work detected.")
@@ -648,7 +667,9 @@ def main(argv=None):
     if command == "visual-check":
         from . import visual
 
-        root = pathlib.Path(args.path if hasattr(args, "path") and getattr(args, "path", None) else ".").resolve()
+        root = pathlib.Path(
+            args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
+        ).resolve()
         result = visual.visual_check(root)
         if result["pass"]:
             print(f"VISUAL CHECK PASSED: {len(result['checked'])} files checked, no issues.")

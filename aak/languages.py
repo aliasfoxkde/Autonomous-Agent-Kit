@@ -149,7 +149,11 @@ def detect(root: Path) -> Toolchain:
         return _node_profile(root)
     if (root / "go.mod").is_file():
         return _go_profile(root)
-    if (root / "pyproject.toml").is_file() or (root / "pytest.ini").is_file() or (root / "tests").is_dir():
+    if (
+        (root / "pyproject.toml").is_file()
+        or (root / "pytest.ini").is_file()
+        or (root / "tests").is_dir()
+    ):
         return _python_profile(root)
     if (root / "Makefile").is_file():
         return _make_profile(root)

@@ -85,8 +85,7 @@ def stale_files(directory: pathlib.Path, max_age_days: float) -> list[pathlib.Pa
     result: list[pathlib.Path] = []
     for pattern in _STALE_FILE_GLOBS:
         result.extend(
-            f for f in directory.glob(pattern)
-            if f.is_file() and _file_age_days(f) > max_age_days
+            f for f in directory.glob(pattern) if f.is_file() and _file_age_days(f) > max_age_days
         )
     return result
 

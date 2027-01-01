@@ -47,9 +47,7 @@ def git_project(project):
         env=env,
     )
     (project / "README.md").write_text("# proj\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "add", "-A"], cwd=project, check=True, capture_output=True, env=env
-    )
+    subprocess.run(["git", "add", "-A"], cwd=project, check=True, capture_output=True, env=env)
     subprocess.run(
         ["git", "commit", "-qm", "init"],
         cwd=project,

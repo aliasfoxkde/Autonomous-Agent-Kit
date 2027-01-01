@@ -89,7 +89,8 @@ def test_lessons_with_knowledge_base(cov_eng):
     """Knowledge base integration: shared lessons are included."""
     # Write a lessons file with shared knowledge
     (cov_eng.home / "lessons.jsonl").write_text(
-        json.dumps({"category": "scope", "instruction": "stay in scope", "evidence": "test"}) + "\n",
+        json.dumps({"category": "scope", "instruction": "stay in scope", "evidence": "test"})
+        + "\n",
         encoding="utf-8",
     )
     lessons = cov_eng.lessons()
@@ -236,6 +237,7 @@ def test_prompt_with_decision_framework(cov_eng):
 # Note: Full build_ticket integration tests are in test_engine_build.py.
 # These tests focus on the enforcement logic paths.
 
+
 def test_build_ticket_enforcement_decision_framework(cov_eng, monkeypatch):
     """Decision framework enforcement is checked during green step."""
     # This tests that the enforcement config is read and applied
@@ -256,8 +258,26 @@ def test_build_ticket_enforcement_stub_gate(cov_eng):
 def test_build_with_parallel_enabled(cov_eng, monkeypatch):
     """Build runs parallel waves when enabled."""
     tickets = [
-        {"id": "T-001", "title": "t1", "goal": "g1", "requirements": [], "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest", "depends": []},
-        {"id": "T-002", "title": "t2", "goal": "g2", "requirements": [], "files": ["src/b.py"], "tests": ["tests/test_b.py"], "test_cmd": "pytest", "depends": []},
+        {
+            "id": "T-001",
+            "title": "t1",
+            "goal": "g1",
+            "requirements": [],
+            "files": ["src/a.py"],
+            "tests": ["tests/test_a.py"],
+            "test_cmd": "pytest",
+            "depends": [],
+        },
+        {
+            "id": "T-002",
+            "title": "t2",
+            "goal": "g2",
+            "requirements": [],
+            "files": ["src/b.py"],
+            "tests": ["tests/test_b.py"],
+            "test_cmd": "pytest",
+            "depends": [],
+        },
     ]
     monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
     # Enable parallel
@@ -293,7 +313,16 @@ def test_merge_back_after_parallel(cov_eng, monkeypatch):
 def test_build_with_resource_capacity(cov_eng, monkeypatch):
     """Build respects resource capacity when scheduling waves."""
     tickets = [
-        {"id": "T-001", "title": "t1", "goal": "g1", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []},
+        {
+            "id": "T-001",
+            "title": "t1",
+            "goal": "g1",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+        },
     ]
     monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
     # Mock resources to report low capacity
@@ -316,15 +345,19 @@ def test_report_with_amortyx_stats(cov_eng, monkeypatch):
     _write(cov_eng.root, "docs/design.md", "# Design\n")
     # Mock gates
     monkeypatch.setattr(gates, "load_tickets", lambda root: [])
-    monkeypatch.setattr(gates, "postmortem_analysis", lambda events: {
-        "total_rejections": 0,
-        "top_category": None,
-        "tickets": {"done": [], "blocked": [], "split": []},
-        "completion_score": 1.0,
-        "scope_score": 1.0,
-        "hotspots": [],
-        "partial_deliveries": [],
-    })
+    monkeypatch.setattr(
+        gates,
+        "postmortem_analysis",
+        lambda events: {
+            "total_rejections": 0,
+            "top_category": None,
+            "tickets": {"done": [], "blocked": [], "split": []},
+            "completion_score": 1.0,
+            "scope_score": 1.0,
+            "hotspots": [],
+            "partial_deliveries": [],
+        },
+    )
     monkeypatch.setattr(gates, "triage_summary", lambda events: {})
     monkeypatch.setattr(gates, "triage_effectiveness", lambda events: {})
     # Mock cache stats
@@ -341,15 +374,19 @@ def test_report_with_partial_deliveries(cov_eng, monkeypatch):
     _write(cov_eng.root, "docs/spec.md", "# Spec\n")
     _write(cov_eng.root, "docs/design.md", "# Design\n")
     monkeypatch.setattr(gates, "load_tickets", lambda root: [])
-    monkeypatch.setattr(gates, "postmortem_analysis", lambda events: {
-        "total_rejections": 0,
-        "top_category": None,
-        "tickets": {"done": [], "blocked": [], "split": []},
-        "completion_score": 1.0,
-        "scope_score": 1.0,
-        "hotspots": [],
-        "partial_deliveries": [{"ticket": "T-001", "missing": ["src/b.py"]}],
-    })
+    monkeypatch.setattr(
+        gates,
+        "postmortem_analysis",
+        lambda events: {
+            "total_rejections": 0,
+            "top_category": None,
+            "tickets": {"done": [], "blocked": [], "split": []},
+            "completion_score": 1.0,
+            "scope_score": 1.0,
+            "hotspots": [],
+            "partial_deliveries": [{"ticket": "T-001", "missing": ["src/b.py"]}],
+        },
+    )
     monkeypatch.setattr(gates, "triage_summary", lambda events: {})
     monkeypatch.setattr(gates, "triage_effectiveness", lambda events: {})
     monkeypatch.setattr(engine.cache, "stats", lambda: {"hits": 0, "misses": 0})
@@ -364,15 +401,19 @@ def test_report_with_cache_stats(cov_eng, monkeypatch):
     _write(cov_eng.root, "docs/spec.md", "# Spec\n")
     _write(cov_eng.root, "docs/design.md", "# Design\n")
     monkeypatch.setattr(gates, "load_tickets", lambda root: [])
-    monkeypatch.setattr(gates, "postmortem_analysis", lambda events: {
-        "total_rejections": 0,
-        "top_category": None,
-        "tickets": {"done": [], "blocked": [], "split": []},
-        "completion_score": 1.0,
-        "scope_score": 1.0,
-        "hotspots": [],
-        "partial_deliveries": [],
-    })
+    monkeypatch.setattr(
+        gates,
+        "postmortem_analysis",
+        lambda events: {
+            "total_rejections": 0,
+            "top_category": None,
+            "tickets": {"done": [], "blocked": [], "split": []},
+            "completion_score": 1.0,
+            "scope_score": 1.0,
+            "hotspots": [],
+            "partial_deliveries": [],
+        },
+    )
     monkeypatch.setattr(gates, "triage_summary", lambda events: {})
     monkeypatch.setattr(gates, "triage_effectiveness", lambda events: {})
     monkeypatch.setattr(engine.cache, "stats", lambda: {"hits": 5, "misses": 3})
@@ -385,13 +426,26 @@ def test_audit_adds_tickets_then_builds(cov_eng, monkeypatch):
     """Audit adds tickets and triggers build."""
     # Mock attempt_step to succeed and add tickets
     call_count = {"n": 0}
+
     def fake_attempt(*a, **k):
         call_count["n"] += 1
         if call_count["n"] == 1:
             # First call: add a ticket
-            tickets = [{"id": "T-001", "title": "t", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []}]
+            tickets = [
+                {
+                    "id": "T-001",
+                    "title": "t",
+                    "goal": "g",
+                    "requirements": [],
+                    "files": [],
+                    "tests": [],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                }
+            ]
             _write(cov_eng.root, "docs/tickets.json", json.dumps(tickets) + "\n")
         return True
+
     monkeypatch.setattr(cov_eng, "attempt_step", fake_attempt)
     monkeypatch.setattr(gates, "load_tickets", lambda root: [])
     # Mock build to avoid recursion
@@ -425,7 +479,16 @@ def test_process_feedback_with_parse_error(cov_eng):
 # ---------- split with complex logic (lines 1049-1059) ----------
 def test_split_validates_ticket_replacement(cov_eng, monkeypatch):
     """Split validates that only the target ticket is replaced."""
-    ticket = {"id": "T-001", "title": "t", "goal": "g", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []}
+    ticket = {
+        "id": "T-001",
+        "title": "t",
+        "goal": "g",
+        "requirements": [],
+        "files": [],
+        "tests": [],
+        "test_cmd": "pytest",
+        "depends": [],
+    }
     tickets = [ticket]
     # Mock attempt_step to fail (split validation will fail)
     monkeypatch.setattr(cov_eng, "attempt_step", lambda *a, **k: False)
@@ -437,16 +500,38 @@ def test_split_validates_ticket_replacement(cov_eng, monkeypatch):
 def test_build_phase_aware_scheduling(cov_eng, monkeypatch):
     """Build processes tickets phase by phase."""
     tickets = [
-        {"id": "T-001", "title": "t1", "goal": "g1", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": [], "phase": 1},
-        {"id": "T-002", "title": "t2", "goal": "g2", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": [], "phase": 2},
+        {
+            "id": "T-001",
+            "title": "t1",
+            "goal": "g1",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+            "phase": 1,
+        },
+        {
+            "id": "T-002",
+            "title": "t2",
+            "goal": "g2",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+            "phase": 2,
+        },
     ]
     monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
     # Mock _build_one_sequential
     built = []
+
     def fake_build_one(ticket, tickets, status, max_retries):
         built.append(ticket["id"])
         status[ticket["id"]] = {"status": "done", "retries": 0}
         return True
+
     monkeypatch.setattr(cov_eng, "_build_one_sequential", fake_build_one)
     with contextlib.suppress(Exception):
         cov_eng.build()
@@ -458,16 +543,36 @@ def test_build_phase_aware_scheduling(cov_eng, monkeypatch):
 def test_build_respects_dependencies(cov_eng, monkeypatch):
     """Build waits for dependencies before building dependent tickets."""
     tickets = [
-        {"id": "T-001", "title": "t1", "goal": "g1", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": []},
-        {"id": "T-002", "title": "t2", "goal": "g2", "requirements": [], "files": [], "tests": [], "test_cmd": "pytest", "depends": ["T-001"]},
+        {
+            "id": "T-001",
+            "title": "t1",
+            "goal": "g1",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": [],
+        },
+        {
+            "id": "T-002",
+            "title": "t2",
+            "goal": "g2",
+            "requirements": [],
+            "files": [],
+            "tests": [],
+            "test_cmd": "pytest",
+            "depends": ["T-001"],
+        },
     ]
     monkeypatch.setattr(gates, "load_tickets", lambda root: tickets)
     # Mock _build_one_sequential
     built = []
+
     def fake_build_one(ticket, tickets, status, max_retries):
         built.append(ticket["id"])
         status[ticket["id"]] = {"status": "done", "retries": 0}
         return True
+
     monkeypatch.setattr(cov_eng, "_build_one_sequential", fake_build_one)
     with contextlib.suppress(Exception):
         cov_eng.build()

@@ -38,7 +38,9 @@ def _commit(root, name, content):
         "GIT_COMMITTER_EMAIL": "aak@localhost",
     }
     subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True, env=env)
-    subprocess.run(["git", "commit", "-qm", "x"], cwd=root, check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "commit", "-qm", "x"], cwd=root, check=True, capture_output=True, env=env
+    )
 
 
 def test_added_lines_yields_added_content(git_project):
@@ -149,7 +151,9 @@ def test_atomicity_score_small_ticket():
 
 
 def test_atomicity_score_grows_with_files():
-    small = gates.atomicity_score({"files": ["a.py"], "requirements": [], "goal": "", "complexity": "S"})
+    small = gates.atomicity_score(
+        {"files": ["a.py"], "requirements": [], "goal": "", "complexity": "S"}
+    )
     large = gates.atomicity_score(
         {"files": ["a.py", "b.py", "c.py"], "requirements": [], "goal": "", "complexity": "S"}
     )
@@ -306,12 +310,20 @@ def test_extract_success_patterns_ignores_noisy_tickets():
 
 # ---------- domain detection ----------
 def test_detect_domain_database():
-    ticket = {"goal": "design the database schema", "requirements": ["sql query"], "files": ["db.py"]}
+    ticket = {
+        "goal": "design the database schema",
+        "requirements": ["sql query"],
+        "files": ["db.py"],
+    }
     assert gates.detect_domain(ticket) == "database"
 
 
 def test_detect_domain_api():
-    ticket = {"goal": "build a rest api endpoint", "requirements": ["http route"], "files": ["api.py"]}
+    ticket = {
+        "goal": "build a rest api endpoint",
+        "requirements": ["http route"],
+        "files": ["api.py"],
+    }
     assert gates.detect_domain(ticket) == "api"
 
 
@@ -326,12 +338,20 @@ def test_domain_guidance_known_and_unknown():
 
 # ---------- stack detection ----------
 def test_detect_stack_python():
-    ticket = {"goal": "write a python script for ml", "requirements": ["pandas"], "files": ["main.py"]}
+    ticket = {
+        "goal": "write a python script for ml",
+        "requirements": ["pandas"],
+        "files": ["main.py"],
+    }
     assert gates.detect_stack(ticket) == "python"
 
 
 def test_detect_stack_rust():
-    ticket = {"goal": "build a performance-critical rust binary", "requirements": [], "files": ["main.rs"]}
+    ticket = {
+        "goal": "build a performance-critical rust binary",
+        "requirements": [],
+        "files": ["main.rs"],
+    }
     assert gates.detect_stack(ticket) == "rust"
 
 

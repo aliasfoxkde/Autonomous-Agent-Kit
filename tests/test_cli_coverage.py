@@ -53,7 +53,9 @@ def test_doctor_includes_env_vars(project, monkeypatch):
 def test_cmd_install_project_scope(tmp_path, fake_kit):
     proj = tmp_path / "proj"
     proj.mkdir()
-    args = type("A", (), {"scope": "project", "path": str(proj), "skills_dir": None, "personas_dir": None})()
+    args = type(
+        "A", (), {"scope": "project", "path": str(proj), "skills_dir": None, "personas_dir": None}
+    )()
     assert cli.cmd_install(args) == 0
     assert (proj / ".aak" / "skills" / "standards" / "SKILL.md").exists()
     assert (proj / ".aak" / "personas" / "backend.md").exists()
@@ -62,10 +64,15 @@ def test_cmd_install_project_scope(tmp_path, fake_kit):
 def test_cmd_install_missing_src_dir(tmp_path, fake_kit, capsys):
     # Remove personas/ from the kit so the "kit has no personas/" branch runs.
     import shutil
+
     shutil.rmtree(fake_kit / "personas")
     skills_dir = tmp_path / "skills"
     personas_dir = tmp_path / "personas"
-    args = type("A", (), {"scope": "global", "skills_dir": str(skills_dir), "personas_dir": str(personas_dir)})()
+    args = type(
+        "A",
+        (),
+        {"scope": "global", "skills_dir": str(skills_dir), "personas_dir": str(personas_dir)},
+    )()
     assert cli.cmd_install(args) == 0
     out = capsys.readouterr().out
     assert "kit has no personas/; skipped" in out
@@ -75,7 +82,9 @@ def test_cmd_install_missing_src_dir(tmp_path, fake_kit, capsys):
 # ---------- cmd_climb: lines 245-246 (non-dry-run engine), 264 (move metrics),
 #            270 (complete), 275/277 (gaps loop + overflow) ----------
 def _climb_args(path, dry_run=False, max_iters=10, stage=None):
-    return type("A", (), {"path": str(path), "dry_run": dry_run, "max_iters": max_iters, "stage": stage})()
+    return type(
+        "A", (), {"path": str(path), "dry_run": dry_run, "max_iters": max_iters, "stage": stage}
+    )()
 
 
 def test_cmd_climb_non_dry_run_wires_engine(git_project, monkeypatch):
@@ -83,11 +92,17 @@ def test_cmd_climb_non_dry_run_wires_engine(git_project, monkeypatch):
     from aak.engine import Engine
 
     monkeypatch.setattr(
-        climb, "climb",
+        climb,
+        "climb",
         lambda root, max_iterations, stage, dry_run, engine: {
-            "baseline": 0.5, "current": 0.5, "best": 0.5, "iterations": 0,
+            "baseline": 0.5,
+            "current": 0.5,
+            "best": 0.5,
+            "iterations": 0,
             "summary": {"moves": 0, "accepted": 0, "reverted": 0},
-            "moves": [], "complete": True, "gaps": [],
+            "moves": [],
+            "complete": True,
+            "gaps": [],
         },
     )
     # Engine(root) must be constructed (line 245-246); suppress any init errors.
@@ -99,13 +114,26 @@ def test_cmd_climb_move_with_metrics(git_project, monkeypatch, capsys):
     from aak import climb
 
     monkeypatch.setattr(
-        climb, "climb",
+        climb,
+        "climb",
         lambda root, max_iterations, stage, dry_run, engine: {
-            "baseline": 0.4, "current": 0.6, "best": 0.6, "iterations": 1,
+            "baseline": 0.4,
+            "current": 0.6,
+            "best": 0.6,
+            "iterations": 1,
             "summary": {"moves": 1, "accepted": 1, "reverted": 0},
-            "moves": [{"stage": "fix", "dimension": "quality", "accepted": True,
-                       "reverted": False, "metric_before": 0.4, "metric_after": 0.6}],
-            "complete": True, "gaps": [],
+            "moves": [
+                {
+                    "stage": "fix",
+                    "dimension": "quality",
+                    "accepted": True,
+                    "reverted": False,
+                    "metric_before": 0.4,
+                    "metric_after": 0.6,
+                }
+            ],
+            "complete": True,
+            "gaps": [],
         },
     )
     assert cli.cmd_climb(_climb_args(git_project, dry_run=True)) == 0
@@ -117,11 +145,17 @@ def test_cmd_climb_complete_message(git_project, monkeypatch, capsys):
     from aak import climb
 
     monkeypatch.setattr(
-        climb, "climb",
+        climb,
+        "climb",
         lambda root, max_iterations, stage, dry_run, engine: {
-            "baseline": 0.9, "current": 0.9, "best": 0.9, "iterations": 0,
+            "baseline": 0.9,
+            "current": 0.9,
+            "best": 0.9,
+            "iterations": 0,
             "summary": {"moves": 0, "accepted": 0, "reverted": 0},
-            "moves": [], "complete": True, "gaps": [],
+            "moves": [],
+            "complete": True,
+            "gaps": [],
         },
     )
     assert cli.cmd_climb(_climb_args(git_project, dry_run=True)) == 0
@@ -133,11 +167,17 @@ def test_cmd_climb_gaps_overflow(git_project, monkeypatch, capsys):
 
     gaps = [f"gap-{i}" for i in range(20)]
     monkeypatch.setattr(
-        climb, "climb",
+        climb,
+        "climb",
         lambda root, max_iterations, stage, dry_run, engine: {
-            "baseline": 0.3, "current": 0.3, "best": 0.3, "iterations": 0,
+            "baseline": 0.3,
+            "current": 0.3,
+            "best": 0.3,
+            "iterations": 0,
             "summary": {"moves": 0, "accepted": 0, "reverted": 0},
-            "moves": [], "complete": False, "gaps": gaps,
+            "moves": [],
+            "complete": False,
+            "gaps": gaps,
         },
     )
     assert cli.cmd_climb(_climb_args(git_project, dry_run=True)) == 0
@@ -150,8 +190,16 @@ def test_cmd_climb_gaps_overflow(git_project, monkeypatch, capsys):
 
 # ---------- cmd_github: lines 316-317 (release with no slug) ----------
 def _gh_args(project, action, **kw):
-    base = {"path": str(project), "action": action, "commit": None, "tag": None,
-            "days": 30, "pr": None, "interval": 60, "timeout": 3600}
+    base = {
+        "path": str(project),
+        "action": action,
+        "commit": None,
+        "tag": None,
+        "days": 30,
+        "pr": None,
+        "interval": 60,
+        "timeout": 3600,
+    }
     base.update(kw)
     return type("A", (), base)()
 
@@ -186,8 +234,12 @@ def test_cmd_gc_full_report(tmp_path, monkeypatch, capsys):
     from aak import gc
 
     report = {
-        "scanned": 10, "deleted": 3, "bytes_reclaimed": 4096,
-        "insights_extracted": 2, "skipped_protected": 1, "skipped_fresh": 4,
+        "scanned": 10,
+        "deleted": 3,
+        "bytes_reclaimed": 4096,
+        "insights_extracted": 2,
+        "skipped_protected": 1,
+        "skipped_fresh": 4,
         "errors": ["err-one", "err-two"],
     }
     monkeypatch.setattr(gc, "reclaim", lambda base, dry_run, max_age_days: report)
@@ -208,8 +260,12 @@ def test_cmd_gc_no_errors(tmp_path, monkeypatch, capsys):
     from aak import gc
 
     report = {
-        "scanned": 5, "deleted": 0, "bytes_reclaimed": 0,
-        "insights_extracted": 0, "skipped_protected": 0, "skipped_fresh": 5,
+        "scanned": 5,
+        "deleted": 0,
+        "bytes_reclaimed": 0,
+        "insights_extracted": 0,
+        "skipped_protected": 0,
+        "skipped_fresh": 5,
         "errors": [],
     }
     monkeypatch.setattr(gc, "reclaim", lambda base, dry_run, max_age_days: report)
@@ -224,8 +280,12 @@ def test_cmd_resources_full(monkeypatch, capsys):
     from aak import resources
 
     probe_data = {
-        "cpu_count": 8, "load1": 2.5, "mem_available_mb": 4096,
-        "io_pressure_avg10": 0.1, "disk_free_local_mb": 50000, "disk_free_bulk_mb": 100000,
+        "cpu_count": 8,
+        "load1": 2.5,
+        "mem_available_mb": 4096,
+        "io_pressure_avg10": 0.1,
+        "disk_free_local_mb": 50000,
+        "disk_free_bulk_mb": 100000,
     }
     monkeypatch.setattr(resources, "probe", lambda: probe_data)
     monkeypatch.setattr(resources, "capacity", lambda p: 4)
@@ -245,11 +305,25 @@ def test_cmd_plan_validation_failure(git_project, monkeypatch, capsys):
     from aak import validate
 
     _write(git_project, "docs/spec.md", "- R-001: req\n  Accept: ok\n")
-    _write(git_project, "docs/tickets.json", json.dumps([
-        {"id": "T-001", "title": "a", "goal": "g", "requirements": ["R-001"],
-         "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest", "depends": []},
-    ]))
-    _write(git_project, "aak.toml", '[agent]\ntimeout_seconds = 60\n')
+    _write(
+        git_project,
+        "docs/tickets.json",
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "title": "a",
+                    "goal": "g",
+                    "requirements": ["R-001"],
+                    "files": ["src/a.py"],
+                    "tests": ["tests/test_a.py"],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                },
+            ]
+        ),
+    )
+    _write(git_project, "aak.toml", "[agent]\ntimeout_seconds = 60\n")
     monkeypatch.setattr(validate, "validate_plan", lambda tickets, root=None: ["cycle detected"])
     assert cli.cmd_plan(git_project) == 1
     out = capsys.readouterr().out
@@ -261,17 +335,43 @@ def test_cmd_plan_parallel_groups_output(git_project, monkeypatch, capsys):
     from aak import scheduler
 
     _write(git_project, "docs/spec.md", "- R-001: a\n  Accept: ok\n- R-002: b\n  Accept: ok\n")
-    _write(git_project, "docs/tickets.json", json.dumps([
-        {"id": "T-001", "title": "a", "goal": "g", "requirements": ["R-001"],
-         "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest", "depends": []},
-        {"id": "T-002", "title": "b", "goal": "g", "requirements": ["R-002"],
-         "files": ["src/b.py"], "tests": ["tests/test_b.py"], "test_cmd": "pytest", "depends": []},
-    ]))
-    _write(git_project, "aak.toml", '[agent]\ntimeout_seconds = 60\n[enforcement]\nparallel = true\n')
+    _write(
+        git_project,
+        "docs/tickets.json",
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "title": "a",
+                    "goal": "g",
+                    "requirements": ["R-001"],
+                    "files": ["src/a.py"],
+                    "tests": ["tests/test_a.py"],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                },
+                {
+                    "id": "T-002",
+                    "title": "b",
+                    "goal": "g",
+                    "requirements": ["R-002"],
+                    "files": ["src/b.py"],
+                    "tests": ["tests/test_b.py"],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                },
+            ]
+        ),
+    )
+    _write(
+        git_project, "aak.toml", "[agent]\ntimeout_seconds = 60\n[enforcement]\nparallel = true\n"
+    )
     # Force schedule_wave to return multiple groups.
     t1 = {"id": "T-001", "files": ["src/a.py"]}
     t2 = {"id": "T-002", "files": ["src/b.py"]}
-    monkeypatch.setattr(scheduler, "schedule_wave", lambda tickets, done, cfg: ([t1, t2], [[t1], [t2]]))
+    monkeypatch.setattr(
+        scheduler, "schedule_wave", lambda tickets, done, cfg: ([t1, t2], [[t1], [t2]])
+    )
     assert cli.cmd_plan(git_project) == 0
     out = capsys.readouterr().out
     assert "parallel: 2 tickets in 2 conflict-free groups" in out
@@ -295,7 +395,9 @@ def test_cmd_tools_bad_toml(tmp_path, monkeypatch, capsys):
     fake_cli = fake_pkg / "cli.py"
     fake_cli.touch()
     # Invalid TOML triggers the TOMLDecodeError branch.
-    (tmp_path / "pkg" / "integrations.toml").write_text("[broken\nnot = valid = toml", encoding="utf-8")
+    (tmp_path / "pkg" / "integrations.toml").write_text(
+        "[broken\nnot = valid = toml", encoding="utf-8"
+    )
     # Patch the __file__ that the function will see.
     monkeypatch.setattr(cli, "__file__", str(fake_cli))
     args = type("A", (), {})()
@@ -394,7 +496,8 @@ def test_main_dispatch_completeness_complete(git_project, monkeypatch, capsys):
 
     monkeypatch.chdir(git_project)
     monkeypatch.setattr(
-        climb, "completeness_report",
+        climb,
+        "completeness_report",
         lambda root: {"complete": True, "gaps": [], "quality": {"total": 0.95}},
     )
     assert cli.main(["completeness"]) == 0
@@ -409,7 +512,8 @@ def test_main_dispatch_completeness_incomplete(git_project, monkeypatch, capsys)
     monkeypatch.chdir(git_project)
     gaps = [f"gap-{i}" for i in range(25)]
     monkeypatch.setattr(
-        climb, "completeness_report",
+        climb,
+        "completeness_report",
         lambda root: {"complete": False, "gaps": gaps, "quality": {"total": 0.5}},
     )
     assert cli.main(["completeness"]) == 1
@@ -423,7 +527,8 @@ def test_main_dispatch_visual_check_pass(git_project, monkeypatch, capsys):
 
     monkeypatch.chdir(git_project)
     monkeypatch.setattr(
-        visual, "visual_check",
+        visual,
+        "visual_check",
         lambda root: {"pass": True, "issues": [], "checked": ["a.html", "b.html"]},
     )
     assert cli.main(["visual-check"]) == 0
@@ -437,7 +542,8 @@ def test_main_dispatch_visual_check_fail(git_project, monkeypatch, capsys):
     monkeypatch.chdir(git_project)
     issues = [f"issue-{i}" for i in range(25)]
     monkeypatch.setattr(
-        visual, "visual_check",
+        visual,
+        "visual_check",
         lambda root: {"pass": False, "issues": issues, "checked": []},
     )
     assert cli.main(["visual-check"]) == 1
@@ -481,6 +587,7 @@ def test_module_entry_point(git_project, monkeypatch):
     # We can't easily test this in pytest without subprocess, so we just
     # verify the line exists and is syntactically correct.
     import aak.cli as cli_module
+
     assert hasattr(cli_module, "main")
     # The actual sys.exit(main()) is at module level and only runs when
     # the module is executed as __main__, which is not testable in pytest.

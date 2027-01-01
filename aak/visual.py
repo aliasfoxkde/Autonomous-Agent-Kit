@@ -52,7 +52,13 @@ def check_contrast_pair(fg: str, bg: str, large_text: bool = False) -> dict:
     fg_rgb = parse_hex_color(fg)
     bg_rgb = parse_hex_color(bg)
     if fg_rgb is None or bg_rgb is None:
-        return {"ratio": 0.0, "passes_aa": False, "passes_aaa": False, "passes_aa_large": False, "error": "invalid color"}
+        return {
+            "ratio": 0.0,
+            "passes_aa": False,
+            "passes_aaa": False,
+            "passes_aa_large": False,
+            "error": "invalid color",
+        }
 
     ratio = contrast_ratio(fg_rgb, bg_rgb)
     aa_threshold = 3.0 if large_text else 4.5
@@ -129,9 +135,7 @@ def check_html_accessibility(html_path: Path) -> list[str]:
     # Images without alt.
     img_tags = re.findall(r"<img\b[^>]*>", text, re.IGNORECASE)
     issues.extend(
-        f"Image missing alt attribute: {img[:80]}"
-        for img in img_tags
-        if "alt=" not in img.lower()
+        f"Image missing alt attribute: {img[:80]}" for img in img_tags if "alt=" not in img.lower()
     )
 
     # Inputs without labels.
@@ -155,7 +159,7 @@ def check_html_accessibility(html_path: Path) -> list[str]:
     if headings:
         levels = [int(h) for h in headings]
         issues.extend(
-            f"Skipped heading level: h{levels[i-1]} -> h{levels[i]}"
+            f"Skipped heading level: h{levels[i - 1]} -> h{levels[i]}"
             for i in range(1, len(levels))
             if levels[i] > levels[i - 1] + 1
         )
@@ -181,7 +185,11 @@ def visual_check(root: Path) -> dict:
             break
 
     # Check HTML files.
-    html_files = list(root.glob("*.html")) + list(root.glob("src/**/*.html")) + list(root.glob("public/**/*.html"))
+    html_files = (
+        list(root.glob("*.html"))
+        + list(root.glob("src/**/*.html"))
+        + list(root.glob("public/**/*.html"))
+    )
     for html_file in html_files[:20]:  # Cap at 20 files.
         issues.extend(check_html_accessibility(html_file))
         checked.append(f"html:{html_file.name}")

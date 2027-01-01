@@ -182,7 +182,10 @@ class TestMemory:
         home = climb.state_dir(climb_project)
         home.mkdir(parents=True, exist_ok=True)
         path = home / "climb-memory.jsonl"
-        path.write_text('{"stage": "fix", "dimension": "tests", "description": "x", "metric_before": 0.5}\nnot json\n', encoding="utf-8")
+        path.write_text(
+            '{"stage": "fix", "dimension": "tests", "description": "x", "metric_before": 0.5}\nnot json\n',
+            encoding="utf-8",
+        )
         moves = climb.load_memory(climb_project)
         assert len(moves) == 1  # Only the valid line.
 
@@ -238,8 +241,12 @@ class TestPickDimension:
         scores = {"scores": {"tests": 0.5, "lint": 0.5, "types": 0.5, "security": 0.5, "docs": 0.5}}
         # Memory says tests moves always fail.
         memory = [
-            climb.Move(stage="fix", dimension="tests", description="x", metric_before=0.5, accepted=False),
-            climb.Move(stage="fix", dimension="tests", description="x", metric_before=0.5, accepted=False),
+            climb.Move(
+                stage="fix", dimension="tests", description="x", metric_before=0.5, accepted=False
+            ),
+            climb.Move(
+                stage="fix", dimension="tests", description="x", metric_before=0.5, accepted=False
+            ),
         ]
         dim = climb.pick_dimension(scores, memory)
         # Should not pick tests (0% success rate).
@@ -264,7 +271,9 @@ class TestPickStage:
         assert stage == climb.Stage.REFACTOR  # Escalated from fix.
 
     def test_pick_stage_moves_to_refactor_when_fix_strong(self):
-        scores = {"scores": {"tests": 0.95, "lint": 0.95, "types": 0.5, "security": 0.5, "docs": 0.5}}
+        scores = {
+            "scores": {"tests": 0.95, "lint": 0.95, "types": 0.5, "security": 0.5, "docs": 0.5}
+        }
         state = None
         stage = climb.pick_stage(scores, state)
         assert stage == climb.Stage.REFACTOR
@@ -583,7 +592,9 @@ class TestClimbLoop:
         """Climb stops when best >= 0.99."""
         # Create a project that would score highly.
         (climb_project / "wiki").mkdir()
-        (climb_project / "wiki" / "test.md").write_text("aak test lint types security docs", encoding="utf-8")
+        (climb_project / "wiki" / "test.md").write_text(
+            "aak test lint types security docs", encoding="utf-8"
+        )
         result = climb.climb(climb_project, max_iterations=10, dry_run=True)
         # With dry_run, it should still respect max_iterations.
         assert result["iterations"] <= 10
@@ -656,14 +667,18 @@ class TestPickStageEdgeCases:
     def test_pick_stage_high_plateau(self):
         """High plateau count escalates stage."""
         scores = {"scores": {"tests": 0.5, "lint": 0.5}}
-        state = climb.ClimbState(baseline=0.5, current=0.5, best=0.5, iteration=10, stage="fix", plateau_count=3)
+        state = climb.ClimbState(
+            baseline=0.5, current=0.5, best=0.5, iteration=10, stage="fix", plateau_count=3
+        )
         result = climb.pick_stage(scores, state)
         assert result == climb.Stage.REFACTOR
 
     def test_pick_stage_strong_fix_dimensions(self):
         """Strong tests+lint moves to REFACTOR."""
         scores = {"scores": {"tests": 0.95, "lint": 0.95}}
-        state = climb.ClimbState(baseline=0.9, current=0.9, best=0.9, iteration=5, stage="fix", plateau_count=0)
+        state = climb.ClimbState(
+            baseline=0.9, current=0.9, best=0.9, iteration=5, stage="fix", plateau_count=0
+        )
         result = climb.pick_stage(scores, state)
         assert result == climb.Stage.REFACTOR
 
@@ -880,7 +895,7 @@ class TestLanguageProfileEdgeCases:
         proj = tmp_path / "node_ts"
         proj.mkdir()
         (proj / "package.json").write_text('{"scripts": {}}', encoding="utf-8")
-        (proj / "tsconfig.json").write_text('{}', encoding="utf-8")
+        (proj / "tsconfig.json").write_text("{}", encoding="utf-8")
         profile = languages.detect(proj)
         assert profile.language == "node"
         assert "tsc" in profile.types
@@ -891,7 +906,9 @@ class TestLanguageProfileEdgeCases:
 
         proj = tmp_path / "make_proj"
         proj.mkdir()
-        (proj / "Makefile").write_text("test:\n\techo test\n\nlint:\n\techo lint\n", encoding="utf-8")
+        (proj / "Makefile").write_text(
+            "test:\n\techo test\n\nlint:\n\techo lint\n", encoding="utf-8"
+        )
         profile = languages.detect(proj)
         assert profile.language == "generic"
         assert profile.test == "make test"
@@ -958,9 +975,11 @@ class TestLanguageProfileErrorHandling:
         proj.mkdir()
         makefile = proj / "Makefile"
         makefile.write_text("test:\n\techo test\n", encoding="utf-8")
+
         # Mock read_text to raise OSError.
         def mock_read_text(*args, **kwargs):
             raise OSError("Permission denied")
+
         monkeypatch.setattr(type(makefile), "read_text", mock_read_text)
         profile = languages._make_profile(proj)
         # Should fall back to empty commands.
@@ -1012,8 +1031,24 @@ class TestClimbCoverageGaps:
         scores = {"scores": {"tests": 0.5, "lint": 0.8, "types": 0.7, "security": 0.6, "docs": 0.9}}
         # Create memory with successful moves.
         memory = [
-            climb.Move(stage="fix", dimension="tests", description="test", metric_before=0.4, metric_after=0.5, accepted=True, reverted=False),
-            climb.Move(stage="fix", dimension="tests", description="test", metric_before=0.5, metric_after=0.6, accepted=True, reverted=False),
+            climb.Move(
+                stage="fix",
+                dimension="tests",
+                description="test",
+                metric_before=0.4,
+                metric_after=0.5,
+                accepted=True,
+                reverted=False,
+            ),
+            climb.Move(
+                stage="fix",
+                dimension="tests",
+                description="test",
+                metric_before=0.5,
+                metric_after=0.6,
+                accepted=True,
+                reverted=False,
+            ),
         ]
         result = climb.pick_dimension(scores, memory)
         # Should pick tests (weakest + has success history).
@@ -1092,12 +1127,34 @@ class TestClimbFinalGaps:
         (proj / "aak.py").write_text("print('hello')\n", encoding="utf-8")
         # Mock measure_quality to return improving scores.
         call_count = [0]
+
         def mock_measure(root):
             call_count[0] += 1
             if call_count[0] == 1:
-                return {"scores": {"tests": 0.5, "lint": 0.5, "types": 0.5, "security": 0.5, "docs": 0.5}, "total": 0.5, "language": "python"}
+                return {
+                    "scores": {
+                        "tests": 0.5,
+                        "lint": 0.5,
+                        "types": 0.5,
+                        "security": 0.5,
+                        "docs": 0.5,
+                    },
+                    "total": 0.5,
+                    "language": "python",
+                }
             else:
-                return {"scores": {"tests": 0.6, "lint": 0.6, "types": 0.6, "security": 0.6, "docs": 0.6}, "total": 0.6, "language": "python"}
+                return {
+                    "scores": {
+                        "tests": 0.6,
+                        "lint": 0.6,
+                        "types": 0.6,
+                        "security": 0.6,
+                        "docs": 0.6,
+                    },
+                    "total": 0.6,
+                    "language": "python",
+                }
+
         monkeypatch.setattr(climb, "measure_quality", mock_measure)
         result = climb.climb(proj, max_iterations=2, dry_run=True)
         # Best should be updated to 0.6.
@@ -1109,15 +1166,20 @@ class TestClimbFinalGaps:
         proj.mkdir()
         (proj / "pyproject.toml").write_text("[project]\nname = 'test'\n", encoding="utf-8")
         (proj / "aak.py").write_text("print('hello')\n", encoding="utf-8")
+
         # Mock measure_quality to return high scores.
         def mock_measure(root):
-            return {"scores": {"tests": 1.0, "lint": 1.0, "types": 1.0, "security": 1.0, "docs": 1.0}, "total": 1.0, "language": "python"}
+            return {
+                "scores": {"tests": 1.0, "lint": 1.0, "types": 1.0, "security": 1.0, "docs": 1.0},
+                "total": 1.0,
+                "language": "python",
+            }
+
         monkeypatch.setattr(climb, "measure_quality", mock_measure)
         result = climb.climb(proj, max_iterations=5, dry_run=True)
         # Should stop early when target reached.
         assert result["best"] >= 0.99
         assert result["iterations"] < 5
-
 
 
 class TestExecuteMoveCheckBody:

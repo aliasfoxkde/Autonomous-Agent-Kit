@@ -108,7 +108,9 @@ canary_text = "# lint canary\\n"
         config = gates.load_gates(gates_project)
 
         # Now plant the canary files (simulating what canaries() does)
-        _write(gates_project, "tests/test_canary_planted.py", "def test_canary():\n    assert False\n")
+        _write(
+            gates_project, "tests/test_canary_planted.py", "def test_canary():\n    assert False\n"
+        )
         _write(gates_project, "tests/test_lint_canary_planted.py", "# lint canary\n")
 
         # canaries() should detect that the gate passed with the planted defect
@@ -184,7 +186,11 @@ class TestEscalationsCoverage:
                 ]
             ),
         )
-        _write(gates_project, "docs/spec.md", "# Spec\n\n- R-001: Requirement 1\n  Accept: Tests pass\n")
+        _write(
+            gates_project,
+            "docs/spec.md",
+            "# Spec\n\n- R-001: Requirement 1\n  Accept: Tests pass\n",
+        )
         _git(gates_project, "add", "-A")
         _git(gates_project, "commit", "-qm", "add escalations")
 
@@ -224,7 +230,11 @@ class TestEscalationsCoverage:
                 ]
             ),
         )
-        _write(gates_project, "docs/spec.md", "# Spec\n\n- R-001: Requirement 1\n  Accept: Tests pass\n")
+        _write(
+            gates_project,
+            "docs/spec.md",
+            "# Spec\n\n- R-001: Requirement 1\n  Accept: Tests pass\n",
+        )
         _git(gates_project, "add", "-A")
         _git(gates_project, "commit", "-qm", "add escalations")
 
@@ -341,7 +351,11 @@ class TestAmortyxAuditSummaryCoverage:
 class TestPostmortemAnalysisCoverage:
     def test_partial_delivery_event(self):
         events = [
-            {"kind": "partial_delivery", "ticket": "T-001", "missing": ["src/file1.py", "src/file2.py"]},
+            {
+                "kind": "partial_delivery",
+                "ticket": "T-001",
+                "missing": ["src/file1.py", "src/file2.py"],
+            },
         ]
         result = gates.postmortem_analysis(events)
         assert len(result["partial_deliveries"]) == 1

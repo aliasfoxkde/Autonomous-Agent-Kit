@@ -71,6 +71,7 @@ class APIHandler(BaseHTTPRequestHandler):
 
         if path == "/api/climb/status":
             from . import climb
+
             root = engine.work_root
             state = climb.load_state(root)
             if state is None:
@@ -100,6 +101,7 @@ class APIHandler(BaseHTTPRequestHandler):
 
         if path == "/api/knowledge":
             from . import knowledge
+
             entries = knowledge.load_knowledge()
             return self._send_json(
                 {
@@ -119,6 +121,7 @@ class APIHandler(BaseHTTPRequestHandler):
 
         if path == "/api/knowledge/suggest":
             from . import knowledge
+
             suggestions = knowledge.suggest_engine_improvements()
             return self._send_json({"suggestions": suggestions})
 
@@ -152,6 +155,7 @@ class APIHandler(BaseHTTPRequestHandler):
 
         if path == "/api/climb/start":
             from . import climb
+
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length)) if length else {}
             max_iterations = body.get("max_iterations", 10)

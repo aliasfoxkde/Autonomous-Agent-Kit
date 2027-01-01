@@ -64,9 +64,7 @@ def test_ensure_repo_absent_gh(monkeypatch, git_project):
 
 def test_ensure_repo_existing_remote(monkeypatch, git_project):
     monkeypatch.setattr(github, "gh_available", lambda: True)
-    monkeypatch.setattr(
-        github, "_git", lambda root, *a: (0, "git@github.com:owner/repo.git\n")
-    )
+    monkeypatch.setattr(github, "_git", lambda root, *a: (0, "git@github.com:owner/repo.git\n"))
     assert github.ensure_repo(git_project) == "owner/repo"
 
 

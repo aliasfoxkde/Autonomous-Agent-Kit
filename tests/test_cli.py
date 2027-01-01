@@ -75,7 +75,17 @@ def test_doctor_writes_tools_md(project):
 # ---------- cmd_init ----------
 def test_cmd_init_scaffolds(tmp_path, fake_kit, monkeypatch):
     dest = tmp_path / "newproj"
-    args = type("A", (), {"dest": str(tmp_path), "name": "newproj", "github": False, "private": False, "public": False})()
+    args = type(
+        "A",
+        (),
+        {
+            "dest": str(tmp_path),
+            "name": "newproj",
+            "github": False,
+            "private": False,
+            "public": False,
+        },
+    )()
     code = cli.cmd_init(args)
     assert code == 0
     assert (dest / "aak.toml").exists()
@@ -88,7 +98,17 @@ def test_cmd_init_refuses_nonempty(tmp_path, fake_kit):
     dest = tmp_path / "newproj"
     dest.mkdir()
     (dest / "existing.txt").write_text("x", encoding="utf-8")
-    args = type("A", (), {"dest": str(tmp_path), "name": "newproj", "github": False, "private": False, "public": False})()
+    args = type(
+        "A",
+        (),
+        {
+            "dest": str(tmp_path),
+            "name": "newproj",
+            "github": False,
+            "private": False,
+            "public": False,
+        },
+    )()
     with pytest.raises(SystemExit, match="already exists"):
         cli.cmd_init(args)
 
@@ -121,7 +141,20 @@ def test_cmd_github_no_gh(project, monkeypatch):
     from aak import github
 
     monkeypatch.setattr(github, "gh_available", lambda: False)
-    args = type("A", (), {"path": str(project), "action": "status", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(project),
+            "action": "status",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 1
 
 
@@ -130,7 +163,20 @@ def test_cmd_github_not_authenticated(project, monkeypatch):
 
     monkeypatch.setattr(github, "gh_available", lambda: True)
     monkeypatch.setattr(github, "gh_auth_ok", lambda: False)
-    args = type("A", (), {"path": str(project), "action": "status", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(project),
+            "action": "status",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 1
 
 
@@ -140,7 +186,20 @@ def test_cmd_github_status(project, git_project, monkeypatch):
     monkeypatch.setattr(github, "gh_available", lambda: True)
     monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
     monkeypatch.setattr(github, "ensure_repo", lambda root, name=None, private=True: "owner/repo")
-    args = type("A", (), {"path": str(git_project), "action": "status", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(git_project),
+            "action": "status",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 0
 
 
@@ -149,7 +208,20 @@ def test_cmd_github_extract(git_project, monkeypatch):
 
     monkeypatch.setattr(github, "gh_available", lambda: True)
     monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
-    args = type("A", (), {"path": str(git_project), "action": "extract", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(git_project),
+            "action": "extract",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 0
 
 
@@ -158,7 +230,20 @@ def test_cmd_github_cherry_pick_requires_commit(git_project, monkeypatch):
 
     monkeypatch.setattr(github, "gh_available", lambda: True)
     monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
-    args = type("A", (), {"path": str(git_project), "action": "cherry-pick", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(git_project),
+            "action": "cherry-pick",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 1
 
 
@@ -167,7 +252,20 @@ def test_cmd_github_merge_gate_requires_pr(git_project, monkeypatch):
 
     monkeypatch.setattr(github, "gh_available", lambda: True)
     monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
-    args = type("A", (), {"path": str(git_project), "action": "merge-gate", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(git_project),
+            "action": "merge-gate",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 1
 
 
@@ -176,7 +274,20 @@ def test_cmd_github_unknown_action(project, monkeypatch):
 
     monkeypatch.setattr(github, "gh_available", lambda: True)
     monkeypatch.setattr(github, "gh_auth_ok", lambda: True)
-    args = type("A", (), {"path": str(project), "action": "bogus", "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600})()
+    args = type(
+        "A",
+        (),
+        {
+            "path": str(project),
+            "action": "bogus",
+            "commit": None,
+            "tag": None,
+            "days": 30,
+            "pr": None,
+            "interval": 60,
+            "timeout": 3600,
+        },
+    )()
     assert cli.cmd_github(args) == 2
 
 
@@ -206,7 +317,7 @@ def test_cmd_plan_valid(git_project):
             ]
         ),
     )
-    _write(git_project, "aak.toml", '[agent]\ntimeout_seconds = 60\n')
+    _write(git_project, "aak.toml", "[agent]\ntimeout_seconds = 60\n")
     assert cli.cmd_plan(git_project) == 0
 
 
@@ -273,7 +384,15 @@ def test_main_run_requires_idea(git_project, monkeypatch):
 # ---------- cmd_init: github path ----------
 def _init_args(tmp_path, name="newproj", github=False, private=False, public=False):
     return type(
-        "A", (), {"dest": str(tmp_path), "name": name, "github": github, "private": private, "public": public}
+        "A",
+        (),
+        {
+            "dest": str(tmp_path),
+            "name": name,
+            "github": github,
+            "private": private,
+            "public": public,
+        },
     )()
 
 
@@ -315,7 +434,16 @@ def test_cmd_init_github_failure(tmp_path, fake_kit, monkeypatch):
 
 # ---------- cmd_github: remaining actions ----------
 def _gh_args(project, action, **kw):
-    base = {"path": str(project), "action": action, "commit": None, "tag": None, "days": 30, "pr": None, "interval": 60, "timeout": 3600}
+    base = {
+        "path": str(project),
+        "action": action,
+        "commit": None,
+        "tag": None,
+        "days": 30,
+        "pr": None,
+        "interval": 60,
+        "timeout": 3600,
+    }
     base.update(kw)
     return type("A", (), base)()
 
@@ -409,7 +537,14 @@ def test_cmd_github_babysit_requires_pr(git_project, monkeypatch):
 def test_cmd_serve(git_project, monkeypatch):
     from aak import api
 
-    monkeypatch.setattr(api, "serve", lambda root, host, port, background: (type("S", (), {"shutdown": lambda self: None})(), type("T", (), {"join": lambda self: None})()))
+    monkeypatch.setattr(
+        api,
+        "serve",
+        lambda root, host, port, background: (
+            type("S", (), {"shutdown": lambda self: None})(),
+            type("T", (), {"join": lambda self: None})(),
+        ),
+    )
     args = type("A", (), {"path": str(git_project), "host": "127.0.0.1", "port": 0})()
     assert cli.cmd_serve(args) == 0
 
@@ -430,12 +565,32 @@ def test_cmd_plan_parallel_groups(git_project):
         "docs/tickets.json",
         json.dumps(
             [
-                {"id": "T-001", "title": "a", "goal": "g", "requirements": ["R-001"], "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest", "depends": []},
-                {"id": "T-002", "title": "b", "goal": "g", "requirements": ["R-002"], "files": ["src/b.py"], "tests": ["tests/test_b.py"], "test_cmd": "pytest", "depends": []},
+                {
+                    "id": "T-001",
+                    "title": "a",
+                    "goal": "g",
+                    "requirements": ["R-001"],
+                    "files": ["src/a.py"],
+                    "tests": ["tests/test_a.py"],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                },
+                {
+                    "id": "T-002",
+                    "title": "b",
+                    "goal": "g",
+                    "requirements": ["R-002"],
+                    "files": ["src/b.py"],
+                    "tests": ["tests/test_b.py"],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                },
             ]
         ),
     )
-    _write(git_project, "aak.toml", '[agent]\ntimeout_seconds = 60\n[enforcement]\nparallel = true\n')
+    _write(
+        git_project, "aak.toml", "[agent]\ntimeout_seconds = 60\n[enforcement]\nparallel = true\n"
+    )
     assert cli.cmd_plan(git_project) == 0
 
 
@@ -467,7 +622,20 @@ def test_main_run_dry_run(git_project, monkeypatch):
     _write(
         git_project,
         "docs/tickets.json",
-        json.dumps([{"id": "T-001", "title": "t", "goal": "g", "requirements": ["R-001"], "files": ["src/a.py"], "tests": ["tests/test_a.py"], "test_cmd": "pytest", "depends": []}]),
+        json.dumps(
+            [
+                {
+                    "id": "T-001",
+                    "title": "t",
+                    "goal": "g",
+                    "requirements": ["R-001"],
+                    "files": ["src/a.py"],
+                    "tests": ["tests/test_a.py"],
+                    "test_cmd": "pytest",
+                    "depends": [],
+                }
+            ]
+        ),
     )
     monkeypatch.chdir(git_project)
     # --dry-run prints the plan without building.
@@ -491,7 +659,6 @@ def test_main_run_full(git_project, monkeypatch):
     monkeypatch.setattr(Engine, "report", lambda self: True)
     monkeypatch.setattr(Engine, "commit", lambda self, msg: None)
     assert cli.main(["run"]) == 0
-
 
 
 def test_cmd_climb_dry_run_pending_move(git_project, monkeypatch, capsys):

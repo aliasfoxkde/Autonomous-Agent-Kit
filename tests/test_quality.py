@@ -59,7 +59,9 @@ def test_has_zero_guard_if_compare():
 def test_has_zero_guard_try_except():
     import ast
 
-    tree = ast.parse("def f(n):\n    try:\n        return 1 / n\n    except ZeroDivisionError:\n        return 0\n")
+    tree = ast.parse(
+        "def f(n):\n    try:\n        return 1 / n\n    except ZeroDivisionError:\n        return 0\n"
+    )
     func = tree.body[0]
     assert quality._has_zero_guard(func, "n") is True
 
@@ -182,7 +184,9 @@ def test_build_fix_for_report_only():
 
 # ---------- dimension detectors ----------
 def test_detect_performance_failures(project):
-    _write(project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n")
+    _write(
+        project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n"
+    )
     failures = quality.detect_performance_failures(project)
     assert any(f.dimension == Dimension.PERFORMANCE for f in failures)
 
@@ -289,7 +293,13 @@ def test_validate_report_only(project):
 
 
 def test_validate_no_file_reference(project):
-    failure = Failure(dimension=Dimension.PERFORMANCE, category="trailing_whitespace", severity="low", description="x", evidence={})
+    failure = Failure(
+        dimension=Dimension.PERFORMANCE,
+        category="trailing_whitespace",
+        severity="low",
+        description="x",
+        evidence={},
+    )
     imp = quality._build_improvement(failure)
     result = quality.validate_improvement(imp, project)
     assert result.passed is False
@@ -331,7 +341,9 @@ def test_validate_apply_no_change(project):
 
 # ---------- run_quality_improvement ----------
 def test_run_quality_improvement_dry_run(project):
-    _write(project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n")
+    _write(
+        project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n"
+    )
     result = quality.run_quality_improvement(project, apply=False)
     assert result["summary"]["total_failures"] >= 1
     assert result["validations"] == []
@@ -358,7 +370,9 @@ def test_main_returns_zero_on_clean(monkeypatch, project, capsys):
 
 
 def test_main_returns_one_on_failure(monkeypatch, project, capsys):
-    _write(project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n")
+    _write(
+        project, "src/a.py", "def f():\n    for i in a:\n        for j in b:\n            pass\n"
+    )
     monkeypatch.setattr("sys.argv", ["quality", str(project)])
     code = quality.main()
     assert code == 1

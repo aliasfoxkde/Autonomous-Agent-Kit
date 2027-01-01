@@ -176,7 +176,8 @@ def measure_quality(root: Path) -> dict:
     # Documentation coverage: count wiki/*.md vs source modules.
     wiki_files = list((root / "wiki").glob("*.md")) if (root / "wiki").is_dir() else []
     src_files = [
-        f for f in root.glob(f"**/{profile.source_glob}")
+        f
+        for f in root.glob(f"**/{profile.source_glob}")
         if "node_modules" not in f.parts and "target" not in f.parts and ".git" not in f.parts
     ]
     if src_files:
@@ -192,7 +193,13 @@ def measure_quality(root: Path) -> dict:
         scores["docs"] = 1.0
 
     # Weighted total.
-    weights: dict[str, float] = {"tests": 0.4, "lint": 0.2, "types": 0.2, "security": 0.1, "docs": 0.1}
+    weights: dict[str, float] = {
+        "tests": 0.4,
+        "lint": 0.2,
+        "types": 0.2,
+        "security": 0.1,
+        "docs": 0.1,
+    }
     weighted_total: float = sum(scores[k] * weights[k] for k in weights)
     return {"scores": scores, "total": weighted_total, "language": profile.language}
 
@@ -476,8 +483,7 @@ def completeness_report(root: Path) -> dict:
     else:
         recommendation = (
             f"{len(gaps)} unfinished items detected. "
-            "Address gaps before stopping. Top gaps:\n"
-            + "\n".join(f"  - {g}" for g in gaps[:10])
+            "Address gaps before stopping. Top gaps:\n" + "\n".join(f"  - {g}" for g in gaps[:10])
         )
     return {
         "complete": complete,
@@ -641,7 +647,9 @@ def climb(
                 {
                     "stage": m.stage,
                     "dimension": m.dimension,
-                    "delta": (m.metric_after - m.metric_before) if m.metric_after and m.metric_before else 0,
+                    "delta": (m.metric_after - m.metric_before)
+                    if m.metric_after and m.metric_before
+                    else 0,
                 }
                 for m in accepted_moves
             ]

@@ -58,9 +58,7 @@ class TestDesignTokens:
 
     def test_low_contrast(self, tmp_path):
         tokens = tmp_path / "DESIGN.md"
-        tokens.write_text(
-            "text: '#cccccc'\nbackground: '#dddddd'\n", encoding="utf-8"
-        )
+        tokens.write_text("text: '#cccccc'\nbackground: '#dddddd'\n", encoding="utf-8")
         issues = visual.check_design_tokens(tokens)
         assert any("contrast" in i.lower() for i in issues)
 
@@ -114,9 +112,7 @@ class TestVisualCheck:
         assert result["issues"] == []
 
     def test_project_with_issues(self, tmp_path):
-        (tmp_path / "index.html").write_text(
-            "<img src='x.png'>", encoding="utf-8"
-        )
+        (tmp_path / "index.html").write_text("<img src='x.png'>", encoding="utf-8")
         result = visual.visual_check(tmp_path)
         assert result["pass"] is False
         assert len(result["issues"]) > 0

@@ -183,6 +183,7 @@ def handle_request(request, engine):
 
         if tool_name == "climb_status":
             from . import climb
+
             root = engine.work_root
             state = climb.load_state(root)
             if state is None:
@@ -221,6 +222,7 @@ def handle_request(request, engine):
 
         if tool_name == "climb_start":
             from . import climb
+
             root = engine.work_root
             max_iterations = arguments.get("max_iterations", 10)
             stage = arguments.get("stage")
@@ -229,13 +231,12 @@ def handle_request(request, engine):
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(result, indent=2)}]
-                },
+                "result": {"content": [{"type": "text", "text": json.dumps(result, indent=2)}]},
             }
 
         if tool_name == "knowledge":
             from . import knowledge
+
             entries = knowledge.load_knowledge()
             return {
                 "jsonrpc": "2.0",
@@ -265,6 +266,7 @@ def handle_request(request, engine):
 
         if tool_name == "knowledge_suggest":
             from . import knowledge
+
             suggestions = knowledge.suggest_engine_improvements()
             return {
                 "jsonrpc": "2.0",
