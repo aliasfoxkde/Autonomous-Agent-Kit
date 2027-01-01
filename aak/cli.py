@@ -612,6 +612,12 @@ def main(argv=None):
         help="minimum age in days for stale state (default: 7)",
     )
     p_gc.add_argument("--path", help="state home directory (default: $AAK_STATE_HOME or ~/.aak)")
+    p_request = sub.add_parser("request", help="submit a user request to the deterministic inbox")
+    p_request.add_argument("text", help="the request text")
+    p_request.add_argument("--source", default="user", help="who submitted the request")
+    p_request.add_argument("--path", help="project directory (default: cwd)")
+    p_inbox = sub.add_parser("inbox", help="show pending requests from the inbox")
+    p_inbox.add_argument("--path", help="project directory (default: cwd)")
     sub.add_parser("resources", help="show live host capacity and work-class routing")
     sub.add_parser("completeness", help="check whether the project is feature-complete")
     sub.add_parser(
@@ -686,6 +692,30 @@ def main(argv=None):
         ).resolve()
         engine = Engine(root)
         engine.process_feedback()
+        return 0
+    if command == "request":
+        root = pathlib.Path(
+            args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
+        ).resolve()
+        engine = Engine(root)
+        record = engine.submit_request(args.text, source=args.source)
+        print(f"Request captured: {record['id']}")
+        print(f"Text: {record['text']}")
+        print("The request will be processed by the build loop at the next step boundary.")
+        return 0
+    if command == "inbox":
+        root = pathlib.Path(
+            args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
+        ).resolve()
+        engine = Engine(root)
+        pending_requests = engine.get_inbox()
+        if not pending_requests:
+            print("Inbox is empty. No pending requests.")
+            return 0
+        print(f"Inbox has {len(pending_requests)} pending request(s):")
+        for req in pending_requests:
+            print(f"  [{req['id']}] {req['text'][:80]}")
+            print(f"    Source: {req['source']}, Submitted: {req['submitted_at']}")
         return 0
     if command == "reflect":
         root = pathlib.Path(

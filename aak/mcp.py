@@ -93,6 +93,32 @@ def handle_request(request, engine):
                         "description": "Get suggested engine improvements",
                         "inputSchema": {"type": "object", "properties": {}},
                     },
+                    {
+                        "name": "submit_request",
+                        "description": "Submit a user request to the deterministic inbox. "
+                        "Requests are captured without relying on AI memory and will be "
+                        "processed by the build loop at the next step boundary.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string", "description": "The request text"},
+                                "source": {
+                                    "type": "string",
+                                    "description": "Who submitted the request (default: user)",
+                                },
+                                "metadata": {
+                                    "type": "object",
+                                    "description": "Optional metadata",
+                                },
+                            },
+                            "required": ["text"],
+                        },
+                    },
+                    {
+                        "name": "inbox",
+                        "description": "Get pending requests from the inbox",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    },
                 ]
             },
         }
@@ -176,6 +202,45 @@ def handle_request(request, engine):
                         {
                             "type": "text",
                             "text": json.dumps(events, indent=2),
+                        }
+                    ]
+                },
+            }
+
+        if tool_name == "submit_request":
+            text = arguments.get("text")
+            if not text:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "text required"},
+                }
+            source = arguments.get("source", "user")
+            metadata = arguments.get("metadata")
+            record = engine.submit_request(text, source=source, metadata=metadata)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(record, indent=2),
+                        }
+                    ]
+                },
+            }
+
+        if tool_name == "inbox":
+            pending_requests = engine.get_inbox()
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(pending_requests, indent=2),
                         }
                     ]
                 },

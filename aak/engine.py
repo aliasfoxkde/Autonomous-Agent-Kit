@@ -14,6 +14,7 @@ from . import (
     decision,
     gates,
     github,
+    inbox,
     insight,
     knowledge,
     quality,
@@ -171,6 +172,115 @@ class Engine:
                 item["completed_at"] = time.time()
                 break
         self.save()
+
+    # ---------- request inbox ----------
+    def submit_request(self, text: str, source: str = "user", metadata: dict | None = None) -> dict:
+        """Submit a user request to the deterministic inbox.
+
+        This captures requests without relying on AI memory. The request is
+        written to docs/requests.jsonl and will be drained by the build loop
+        at the next step boundary.
+        """
+        record = inbox.submit(self.root, text, source=source, metadata=metadata)
+        self.event("request_submitted", request_id=record["id"], source=source)
+        self.log(f"request captured: {record['id']} ({text[:60]}...)")
+        return record
+
+    def get_inbox(self) -> list:
+        """Return all pending requests from the inbox."""
+        return inbox.pending(self.root)
+
+    def drain_inbox(self) -> list:
+        """Drain pending requests from the inbox and convert them to tickets.
+
+        This is called by the build loop at step boundaries to ensure no
+        request is ever dropped. Each pending request becomes a ticket that
+        will be processed in the next build cycle.
+
+        Returns:
+            List of ticket IDs created from requests.
+        """
+        pending_requests = self.get_inbox()
+        if not pending_requests:
+            return []
+
+        self.log(f"draining inbox: {len(pending_requests)} pending requests")
+        created_tickets = []
+        unsized = []
+
+        # Load existing tickets to determine the next ID.
+        # Try validated load first; fall back to raw JSON if validation fails
+        # (we must not lose existing tickets even if they don't pass validation).
+        tickets_path = self.root / "docs" / "tickets.json"
+        try:
+            existing_tickets = gates.load_tickets(self.root)
+        except Exception:
+            try:
+                existing_tickets = json.loads(tickets_path.read_text(encoding="utf-8"))
+                if not isinstance(existing_tickets, list):
+                    existing_tickets = []
+            except (json.JSONDecodeError, OSError):
+                existing_tickets = []
+
+        # Find the highest existing ticket number.
+        max_num = 0
+        for t in existing_tickets:
+            if not isinstance(t, dict):
+                continue
+            tid = t.get("id", "")
+            if tid.startswith("T-"):
+                try:
+                    num = int(tid[2:].rstrip("abcdefghijklmnopqrstuvwxyz"))
+                    max_num = max(max_num, num)
+                except ValueError:
+                    continue
+
+        for req in pending_requests:
+            meta = req.get("metadata") or {}
+            files = meta.get("files") or []
+            tests = meta.get("tests") or []
+            if not files or not tests:
+                # No real scope: keep pending, surface it, never fabricate scope.
+                unsized.append(req["id"])
+                self.log(
+                    f"request {req['id']} stays pending: no scope "
+                    "(metadata.files + metadata.tests required to become a ticket)"
+                )
+                self.event("request_needs_scope", request_id=req["id"])
+                continue
+            max_num += 1
+            ticket_id = f"T-{max_num:03d}"
+            # Create a ticket from the request with the scope it carries.
+            ticket = {
+                "id": ticket_id,
+                "title": f"Request: {req['text'][:50]}",
+                "goal": req["text"],
+                "requirements": [req["text"]],
+                "files": files,
+                "tests": tests,
+                "test_cmd": meta.get("test_cmd", "pytest"),
+                "depends": [],
+                "source_request": req["id"],
+            }
+            existing_tickets.append(ticket)
+            created_tickets.append(ticket_id)
+            # Mark the request as processed.
+            inbox.mark_processed(self.root, req["id"])
+            self.event("request_converted_to_ticket", request_id=req["id"], ticket_id=ticket_id)
+
+        if unsized:
+            self.event("inbox_partial_drain", converted=created_tickets, needs_scope=unsized)
+
+        # Write the updated tickets back.
+        if created_tickets:
+            tickets_path = self.root / "docs" / "tickets.json"
+            tickets_path.write_text(json.dumps(existing_tickets, indent=2) + "\n", encoding="utf-8")
+            self.log(
+                f"inbox drained: created {len(created_tickets)} tickets: {', '.join(created_tickets)}"
+            )
+            self.event("inbox_drained", tickets=created_tickets)
+
+        return created_tickets
 
     def lessons(self):
         """Deterministic lessons from past runs, injected into every prompt. Empty on a fresh state.
@@ -1166,6 +1276,10 @@ class Engine:
             self.log(f"phase {phase}: wrote {count} tickets to {path}")
 
         while True:
+            # Drain the request inbox at each step boundary to ensure no request is dropped.
+            # This is deterministic: requests are captured by submit_request() and processed here.
+            self.drain_inbox()
+
             tickets = gates.load_tickets(self.root)
             status = self.state["tickets"]
             done = {t for t, s in status.items() if s.get("status") == "done"}
@@ -1394,7 +1508,12 @@ class Engine:
             self.build()
 
     def process_feedback(self):
-        """Process user feedback from docs/feedback.jsonl and improve the project."""
+        """Process user feedback from docs/feedback.jsonl and create tickets.
+
+        Each unprocessed feedback item becomes a ticket that will be built
+        in the next build cycle. This closes the feedback loop: user feedback
+        is deterministically captured, converted to work, and tracked.
+        """
         feedback_path = self.root / "docs" / "feedback.jsonl"
         if not feedback_path.exists():
             self.log("No feedback file found; skipping feedback processing")
@@ -1411,25 +1530,103 @@ class Engine:
             self.log("Feedback file is empty; nothing to process")
             return
 
-        self.log(f"Processing {len(feedback_items)} feedback items")
+        unprocessed = [item for item in feedback_items if not item.get("resolution")]
+        if not unprocessed:
+            self.log("All feedback items already processed")
+            return
 
-        # Process each feedback item
-        for item in feedback_items:
-            if item.get("resolution"):  # Already processed
+        self.log(f"Processing {len(unprocessed)} unprocessed feedback items")
+
+        # Load existing tickets to determine the next ID.
+        # Try validated load first; fall back to raw JSON if validation fails
+        # (we must not lose existing tickets even if they don't pass validation).
+        tickets_path = self.root / "docs" / "tickets.json"
+        try:
+            existing_tickets = gates.load_tickets(self.root)
+        except Exception:
+            try:
+                existing_tickets = json.loads(tickets_path.read_text(encoding="utf-8"))
+                if not isinstance(existing_tickets, list):
+                    existing_tickets = []
+            except (json.JSONDecodeError, OSError):
+                existing_tickets = []
+
+        # Find the highest existing ticket number.
+        max_num = 0
+        for t in existing_tickets:
+            if not isinstance(t, dict):
                 continue
+            tid = t.get("id", "")
+            if tid.startswith("T-"):
+                try:
+                    num = int(tid[2:].rstrip("abcdefghijklmnopqrstuvwxyz"))
+                    max_num = max(max_num, num)
+                except ValueError:
+                    continue
 
+        created_tickets = []
+        needs_scope = []
+        for item in unprocessed:
             category = item.get("category", "unknown")
             description = item.get("description", "")
+            if not description:
+                continue
 
-            self.log(f"Processing feedback: [{category}] {description[:100]}")
+            meta = item.get("metadata") or {}
+            files = meta.get("files") or []
+            tests = meta.get("tests") or []
+            if not files or not tests:
+                # No real scope: leave unresolved, surface it, never fabricate scope.
+                needs_scope.append(item.get("id", "unknown"))
+                self.log(
+                    f"feedback {item.get('id', '?')} stays unresolved: no scope "
+                    "(metadata.files + metadata.tests required to become a ticket)"
+                )
+                self.event("feedback_needs_scope", feedback_id=item.get("id"))
+                continue
 
-            # For now, just log the feedback. Full implementation would:
-            # 1. Create a ticket for the feedback
-            # 2. Build the ticket
-            # 3. Mark the feedback as resolved
-            # This is a placeholder for the full feedback loop.
+            max_num += 1
+            ticket_id = f"T-{max_num:03d}"
+            # Create a ticket from the feedback with the scope it carries.
+            ticket = {
+                "id": ticket_id,
+                "title": f"Feedback [{category}]: {description[:50]}",
+                "goal": description,
+                "requirements": [description],
+                "files": files,
+                "tests": tests,
+                "test_cmd": meta.get("test_cmd", "pytest"),
+                "depends": [],
+                "source_feedback": item.get("id", "unknown"),
+                "category": category,
+            }
+            existing_tickets.append(ticket)
+            created_tickets.append(ticket_id)
+            # Mark the feedback as resolved.
+            item["resolution"] = f"converted to ticket {ticket_id}"
+            item["resolved_at"] = time.time()
+            self.event(
+                "feedback_converted_to_ticket", feedback_id=item.get("id"), ticket_id=ticket_id
+            )
 
-        self.log("Feedback processing complete (placeholder implementation)")
+        if needs_scope:
+            self.event("feedback_partial", converted=created_tickets, needs_scope=needs_scope)
+
+        # Write the updated tickets back.
+        if created_tickets:
+            tickets_path = self.root / "docs" / "tickets.json"
+            tickets_path.write_text(json.dumps(existing_tickets, indent=2) + "\n", encoding="utf-8")
+            self.log(
+                f"feedback processed: created {len(created_tickets)} tickets: {', '.join(created_tickets)}"
+            )
+            self.event("feedback_processed", tickets=created_tickets)
+
+        # Write the updated feedback file (with resolutions).
+        feedback_path.write_text(
+            "\n".join(json.dumps(item) for item in feedback_items) + "\n", encoding="utf-8"
+        )
+
+        self.log("Feedback processing complete")
 
     def reflect(self):
         """Analyze the run's events to extract lessons."""
