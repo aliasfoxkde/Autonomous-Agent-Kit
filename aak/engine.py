@@ -1,5 +1,6 @@
 """The state machine. The driver decides what happens next; the model only does one step."""
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -1263,12 +1264,12 @@ class Engine:
                 return tid, success
             finally:
                 self._local.root = None
-                # Clean up the worktree.
-                try:
-                    git(self.project, "worktree", "remove", "-q", "--force", str(worktree))
-                    git(self.project, "branch", "-D", "-q", branch)
-                except RuntimeError:
-                    pass  # worktree cleanup is best-effort; the branch merge handles the rest
+                # Clean up the worktree. `git worktree remove` has no -q flag, so the
+                # previous "-q" made this always raise and the directory was never
+                # removed; the leftover .aak-parallel-* dir then leaked into the main
+                # worktree's `git add -A` and tripped the audit/split scope gates.
+                # The branch is kept: _merge_wave_results merges it afterwards.
+                self._remove_worktree(worktree)
 
         with ThreadPoolExecutor(max_workers=len(wave)) as executor:
             futures = {}
@@ -1285,6 +1286,29 @@ class Engine:
                 status.setdefault(tid, {}).update(status="done", commit=self.head())
                 self.log(f"{tid}: DONE (parallel)")
                 self.event("ticket_done", ticket=tid, parallel=True)
+
+    def _remove_worktree(self, worktree):
+        """Remove a parallel worktree directory, retrying and pruning stale entries.
+
+        `git worktree remove` fails when the directory is busy or its metadata is
+        stale. Retry once, then prune and fall back to a filesystem removal so the
+        directory never leaks into the main worktree's `git add -A`.
+        """
+        for attempt in range(2):
+            with contextlib.suppress(RuntimeError):
+                git(self.project, "worktree", "remove", "--force", str(worktree))
+                if not worktree.exists():
+                    return
+            with contextlib.suppress(RuntimeError):
+                git(self.project, "worktree", "prune")
+            if not worktree.exists():
+                return
+            if attempt == 0:
+                time.sleep(0.2)  # let a just-finished subprocess release the directory
+        with contextlib.suppress(OSError):
+            shutil.rmtree(worktree, ignore_errors=True)
+        with contextlib.suppress(RuntimeError):
+            git(self.project, "worktree", "prune")
 
     def _build_one_sequential(self, ticket, tickets, status, max_retries):
         """Build one ticket with retry/split/spiral logic. Returns True if done."""
