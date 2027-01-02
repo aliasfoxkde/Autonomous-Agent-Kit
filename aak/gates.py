@@ -5,6 +5,7 @@ import json
 import re
 import tomllib
 
+from . import oracle
 from .cache import cache_get, cache_put, content_key
 from .core import Reject, digest, git, glob_regex, matches, sh
 
@@ -279,6 +280,31 @@ def canaries(root, config):
             raise Reject(
                 f"Gate '{g['name']}' passed with a planted defect in {g['canary_path']}; it checks nothing"
             )
+
+
+def visual_oracle(root):
+    """The visual oracle gate: rules in docs/visual-rules.json must pass on every screenshot.
+
+    Projects without a rules file are skipped. Projects with rules but no
+    screenshots fail: measure first, claim second. A gate that cannot measure
+    (Pillow missing) fails loudly instead of passing silently.
+    """
+    try:
+        result = oracle.run_oracle(root)
+    except oracle.OracleUnavailable as e:
+        raise Reject(str(e)) from e
+    except ValueError as e:
+        raise Reject(f"visual rules invalid: {e}") from e
+    if result["skipped"]:
+        return
+    if not result["pass"]:
+        lines = [
+            f"{c['screenshot']}: {c['name']} measured {c['measured']} vs {c['threshold']}"
+            for c in result["checks"]
+            if not c["pass"]
+        ]
+        lines.extend(result["errors"])
+        raise Reject("Visual oracle failed:\n" + "\n".join(lines))
 
 
 # Atomicity budget. A ticket that scores above this is not one small unit; the

@@ -15,6 +15,7 @@ Start with the [README](https://github.com/aliasfoxkde/Autonomous-Agent-Kit#read
 
 - [Architecture](Architecture) — driver, gates, skills, state, worktree
 - [Gates and Checks](Gates-and-Checks) — hygiene, claims, scope, protected, canaries
+- [Visual Oracle](Visual-Oracle) — deterministic pixel checks against screenshots
 - [Enforcement](Enforcement) — what is enforced in code, and the limits
 - [Tickets and Escalation](Tickets-and-Escalation) — priority, complexity, phases, delusional goals
 - [Parallel Execution](Parallel-Execution) — waves, worktrees, conflict-free groups, dynamic timeouts

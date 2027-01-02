@@ -49,6 +49,10 @@ Prevents editing:
 
 Planted defects prove gates can fail. Each gate has a canary: a known-bad pattern that must be caught. If the canary passes, the gate is rejected.
 
+### Visual oracle
+
+Deterministic pixel checks against screenshots, driven by `docs/visual-rules.json`. Projects without a rules file are skipped; projects with rules but no screenshots fail. See [Visual Oracle](Visual-Oracle.md).
+
 ## Unicode deobfuscation
 
 Before matching, the harness:

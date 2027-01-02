@@ -107,6 +107,21 @@ Process user feedback from `docs/feedback.jsonl`.
 aak feedback [--path DIR]
 ```
 
+### visual-oracle
+
+Run deterministic pixel checks from `docs/visual-rules.json` against screenshots.
+
+```bash
+aak visual-oracle [--path DIR] [--rules FILE] [--screenshot PATH]
+```
+
+Options:
+- `--path`: project directory (default: cwd)
+- `--rules`: rules file (default: `docs/visual-rules.json`)
+- `--screenshot`: check a specific screenshot (repeatable; default: auto-collect from `docs/evidence/`, `shots/`, `screenshots/`)
+
+Exit code 0 when every check passes, 1 otherwise. See [Visual Oracle](Visual-Oracle.md).
+
 ### reflect
 
 Analyze run events and feedback; write `docs/reflections.jsonl`.
