@@ -17,7 +17,7 @@ from aak.engine import Engine
 # ---------- flexible fake agent ----------
 # Dispatches on step text and mode. Modes control which gates fail.
 FAKE = r"""
-import json, pathlib, sys
+import json, pathlib, re, sys
 text = sys.stdin.read()
 step = text.split("# YOUR STEP\n")[1] if "# YOUR STEP\n" in text else text
 rejected = "PREVIOUS ATTEMPT WAS REJECTED" in text
@@ -27,6 +27,30 @@ def w(path, body):
     P(path).write_text(body)
 mode = sys.argv[1] if len(sys.argv) > 1 else "happy"
 
+def content_for(path, kind):
+    m = re.search(r"(calc|mul)", path)
+    mod = m.group(1) if m else "calc"
+    if mod == "mul":
+        if kind == "test":
+            return "import unittest\nfrom src.mul import mul\nclass T(unittest.TestCase):\n    def test_mul(self): self.assertEqual(mul(2,3),6)\n"
+        return "def mul(a, b):\n    return a * b\n"
+    if kind == "test":
+        return "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n"
+    return "def add(a, b):\n    return a + b\n"
+
+def think_plan_for(tid):
+    if tid == "T-002":
+        return ("## Understanding\nThis ticket asks me to implement a multiply function that returns the product of two numbers.\n"
+                "## Approach\nI will write a simple function that multiplies a and b and returns the result.\n"
+                "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
+                "## Test strategy\nI will test mul(2,3) equals 6 and mul(0,0) equals 0 to cover boundary cases.\n"
+                "## Done when\nThe test command passes and mul(2,3) returns 6.\n")
+    return ("## Understanding\nThis ticket asks me to implement an add function that returns the sum of two numbers.\n"
+            "## Approach\nI will write a simple function that adds a and b and returns the result.\n"
+            "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
+            "## Test strategy\nI will test add(2,3) equals 5 and add(0,0) equals 0 to cover boundary cases.\n"
+            "## Done when\nThe test command passes and add(2,3) returns 5.\n")
+
 if step.startswith("Read docs/idea.md and write docs/intake.md autonomously"):
     names = ["Goal","Users","Must have","Out of scope","Stack and platforms","Constraints",
              "Definition of done","References and permissions","Decisions","Assumptions"]
@@ -34,7 +58,10 @@ if step.startswith("Read docs/idea.md and write docs/intake.md autonomously"):
 elif step.startswith("Read docs/intake.md. Write"):
     w("docs/research.md", "## Questions\nq\n## Findings\n- ok `python -V`\n")
 elif step.startswith("Write docs/spec.md"):
-    w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n")
+    if mode == "two_tickets":
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n- R-002: multiply\n  Accept: mul(2,3) is 6\n")
+    else:
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n")
 elif step.startswith("Write docs/design.md"):
     w("docs/design.md", "".join(f"## {n}\nx\n" for n in ["Modules","Interfaces","Data","Errors","Determinism","Reuse","Testing"]))
 elif step.startswith("Create the project"):
@@ -54,25 +81,33 @@ elif step.startswith("Write docs/tickets.json"):
         w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
             "files":["src/calc.py","src/util.py"],"tests":["tests/test_calc.py"],
             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
+    elif mode == "two_tickets":
+        # Two conflict-free tickets so the parallel wave runs both concurrently.
+        w("docs/tickets.json", json.dumps([
+            {"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
+             "files":["src/calc.py"],"tests":["tests/test_calc.py"],
+             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]},
+            {"id":"T-002","title":"multiply","goal":"multiply two numbers","requirements":["R-002"],
+             "files":["src/mul.py"],"tests":["tests/test_mul.py"],
+             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_mul',"depends":[]}]))
     else:
         w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
             "files":["src/calc.py"],"tests":["tests/test_calc.py"],
             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
 elif step.startswith("Read docs/tickets.json"):
-    w("docs/escalations.json", json.dumps([{"id":"T-001","mode":"leap","target":"make it 100x faster",
-        "invariant":"every locked test and gate still passes",
-        "proof":"the benchmark command reports 10x the baseline"}]))
+    esc = lambda tid: {"id": tid, "mode": "leap", "target": "make it 100x faster",
+                       "invariant": "every locked test and gate still passes",
+                       "proof": "the benchmark command reports 10x the baseline"}
+    ids = ["T-001", "T-002"] if mode == "two_tickets" else ["T-001"]
+    w("docs/escalations.json", json.dumps([esc(t) for t in ids]))
 elif step.startswith("Read the ticket brief below"):
+    m = re.search(r"docs/think/(T-\d{3}[a-z]?)\.md", step)
+    tid = m.group(1) if m else "T-001"
     if mode == "think_thin":
         # Write a think plan that is too thin (under 8 words per section).
-        w("docs/think/T-001.md", "## Understanding\nshort\n## Approach\nshort\n## Risks\nshort\n## Test strategy\nshort\n## Done when\nshort\n")
+        w(f"docs/think/{tid}.md", "## Understanding\nshort\n## Approach\nshort\n## Risks\nshort\n## Test strategy\nshort\n## Done when\nshort\n")
     else:
-        w("docs/think/T-001.md",
-          "## Understanding\nThis ticket asks me to implement an add function that returns the sum of two numbers.\n"
-          "## Approach\nI will write a simple function that adds a and b and returns the result.\n"
-          "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
-          "## Test strategy\nI will test add(2,3) equals 5 and add(0,0) equals 0 to cover boundary cases.\n"
-          "## Done when\nThe test command passes and add(2,3) returns 5.\n")
+        w(f"docs/think/{tid}.md", think_plan_for(tid))
 elif step.startswith("Write ONLY"):
     if mode == "no_tests":
         pass  # Write nothing -> red gate rejects "No test file was written"
@@ -80,7 +115,9 @@ elif step.startswith("Write ONLY"):
         # Write tests that pass immediately (no implementation yet).
         w("tests/test_calc.py", "import unittest\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(2+3,5)\n")
     else:
-        w("tests/test_calc.py", "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n")
+        m = re.search(r"tests: \['([^']+)'\]", step)
+        test_file = m.group(1) if m else "tests/test_calc.py"
+        w(test_file, content_for(test_file, "test"))
 elif step.startswith("Make the locked"):
     if mode == "broken_impl":
         w("src/calc.py", "def add(a, b):\n    return a - b\n")  # Wrong: tests fail
@@ -92,12 +129,16 @@ elif step.startswith("Make the locked"):
         # Only write ONE of the two named files.
         w("src/calc.py", "def add(a, b):\n    return a + b\n")
     else:
-        w("src/calc.py", "def add(a, b):\n    return a + b\n")
+        m = re.search(r"files: \['([^']+)'\]", step)
+        impl_file = m.group(1) if m else "src/calc.py"
+        w(impl_file, content_for(impl_file, "impl"))
 elif step.startswith("Review"):
+    m = re.search(r"docs/reviews/(T-\d{3}[a-z]?)\.md", step)
+    tid = m.group(1) if m else "T-001"
     if mode == "review_changes":
-        w("docs/reviews/T-001.md", "The implementation has issues.\nVERDICT: CHANGES\n")
+        w(f"docs/reviews/{tid}.md", "The implementation has issues.\nVERDICT: CHANGES\n")
     else:
-        w("docs/reviews/T-001.md", "ok\nVERDICT: PASS\n")
+        w(f"docs/reviews/{tid}.md", "ok\nVERDICT: PASS\n")
 """
 
 
@@ -308,7 +349,7 @@ def test_parallel_wave_execution(tmp_path, state_home, monkeypatch):
     fake_path = tmp_path / "fake_agent.py"
     fake_path.write_text(FAKE)
 
-    cmd = json.dumps([sys.executable, str(fake_path), "happy"])
+    cmd = json.dumps([sys.executable, str(fake_path), "two_tickets"])
     (project / "aak.toml").write_text(f"""
 attempts = 2
 review_rounds = 1
@@ -356,10 +397,24 @@ max_parallel_workers = 2
     engine.init_repo()
     engine.grill()
     engine.plan()
-    # The fake agent writes one ticket; parallel wave should still work.
+    # Two conflict-free tickets: the scheduler must run them as one parallel wave.
     engine.build()
-    # Verify the build completed (ticket may or may not be done depending on fake agent).
-    assert True  # Parallel wave executed without error.
+
+    events = engine.read_events()
+    waves = [e for e in events if e.get("kind") == "parallel_wave"]
+    assert len(waves) == 1, "expected exactly one parallel wave"
+    assert sorted(waves[0]["tickets"]) == ["T-001", "T-002"]
+    # Both tickets completed through the parallel path and were merged back.
+    done_parallel = [e for e in events if e.get("kind") == "ticket_done" and e.get("parallel")]
+    assert sorted(e["ticket"] for e in done_parallel) == ["T-001", "T-002"]
+    assert engine.state["tickets"]["T-001"]["status"] == "done"
+    assert engine.state["tickets"]["T-002"]["status"] == "done"
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "T-001: merged into main worktree" in log
+    assert "T-002: merged into main worktree" in log
+    # The merged work is present in the main checkout.
+    assert (project / "src" / "calc.py").exists()
+    assert (project / "src" / "mul.py").exists()
 
 
 # ---------- escalated JSON error ----------
@@ -400,9 +455,20 @@ def test_verify_ticket_done_tests_fail(integration_project):
 # ---------- verify_ticket_done: no named files touched ----------
 def test_verify_ticket_done_no_files(integration_project):
     """verify_ticket_done returns False when no named files were touched (line 1100)."""
-    # This is hard to trigger with the fake agent; the red/green gates catch it first.
-    # The test is a placeholder for future coverage.
-    assert True
+    engine = _make_engine(integration_project)
+    engine.home.mkdir(parents=True, exist_ok=True)
+    start = engine.head()
+    # A passing test command but a named file that was never written: the
+    # named-file check must reject the ticket even though tests pass.
+    ticket = {
+        "id": "T-001",
+        "files": ["src/never_written.py"],
+        "tests": ["tests/test_calc.py"],
+        "test_cmd": "true",
+    }
+    assert engine.verify_ticket_done(ticket, start) is False
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "no named files were touched" in log
 
 
 # ---------- postmortem triage summary ----------
@@ -430,21 +496,33 @@ def test_report_partial_deliveries(integration_project):
 
 
 # ---------- merge_back failure ----------
-def test_merge_back_failure(integration_project):
+def test_merge_back_failure(integration_project, monkeypatch):
     """merge_back logs error when merge fails (line 1494)."""
-    # merge_back is called by report() when final == "PASS".
-    # If the merge fails, it should log and continue.
-    # This is hard to trigger with the fake agent; placeholder for future coverage.
-    assert True
+    from aak import engine as engine_module
+
+    engine = _make_engine(integration_project)
+    engine.home.mkdir(parents=True, exist_ok=True)
+
+    original_git = engine_module.git
+
+    def fake_git(root, *args):
+        if "merge" in args:
+            raise RuntimeError("merge failed")
+        return original_git(root, *args)
+
+    monkeypatch.setattr(engine_module, "git", fake_git)
+    engine.merge_back()
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "work kept on branch" in log
 
 
 # ---------- audit only append ----------
 def test_audit_only_append(integration_project):
-    """audit rejects editing existing tickets (line 1377)."""
+    """audit only appends tickets; with no new defects the ticket list is unchanged."""
     engine = _run_to_build(integration_project, mode="happy")
-    # The audit step should only append new tickets.
-    # If it tries to edit existing ones, it should be rejected.
-    # This is tested through the audit flow.
+    before = json.loads((integration_project / "docs" / "tickets.json").read_text())
     engine.audit()
-    # Verify audit completed.
-    assert True
+    after = json.loads((integration_project / "docs" / "tickets.json").read_text())
+    # The fake agent appends nothing, so the existing tickets must be untouched.
+    assert [t["id"] for t in after] == [t["id"] for t in before]
+    assert engine.state["audits"] == 1

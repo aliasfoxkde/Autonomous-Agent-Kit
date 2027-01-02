@@ -243,8 +243,71 @@ def test_call_agent_cleans_prompt_file(eng):
 
 
 # ---------- call_agent: I/O thrash detection (614-615) ----------
-def test_call_agent_thrash_detection(eng):
-    # This is tested through attempt_step, not call_agent directly
-    # The thrash detection happens in attempt_step when files are written multiple times
-    # (covered by test_engine_gaps_2.py::test_attempt_step_io_thrash)
-    assert True
+def test_call_agent_thrash_detection(eng, tmp_path):
+    """attempt_step emits io_thrash_detected when same file written repeatedly."""
+    import sys
+
+    from aak.core import Reject
+
+    # The engine switches to the diagnose skill on the final attempt when a
+    # failure is present; provide its SKILL.md so prompt() can read it.
+    _write(eng.root, "skills/diagnose/SKILL.md", "# Diagnose\n")
+    # Create a fake agent that writes the same file content each time.
+    agent_script = tmp_path / "thrash_agent.py"
+    agent_script.write_text(
+        "import pathlib\n"
+        "p = pathlib.Path('src/test.py')\n"
+        "p.parent.mkdir(parents=True, exist_ok=True)\n"
+        "p.write_text('x = 1\\n')\n",
+        encoding="utf-8",
+    )
+    # Update the engine's agent command to use the thrash agent.
+    toml = (eng.root / "aak.toml").read_text()
+    toml = toml.replace(
+        'cmd = ["echo", "test"]',
+        f'cmd = ["{sys.executable}", "{agent_script}"]',
+    )
+    (eng.root / "aak.toml").write_text(toml)
+    # Commit the fixture files so the engine's gate does not reject them as
+    # "new protected files" before the test's always_reject check runs.
+    subprocess.run(
+        ["git", "add", "-A"],
+        cwd=eng.root,
+        check=True,
+        capture_output=True,
+        env={
+            "GIT_AUTHOR_NAME": "aak",
+            "GIT_AUTHOR_EMAIL": "aak@localhost",
+            "GIT_COMMITTER_NAME": "aak",
+            "GIT_COMMITTER_EMAIL": "aak@localhost",
+            "PATH": "/usr/bin:/bin",
+        },
+    )
+    subprocess.run(
+        ["git", "commit", "-qm", "fixture"],
+        cwd=eng.root,
+        check=True,
+        capture_output=True,
+        env={
+            "GIT_AUTHOR_NAME": "aak",
+            "GIT_AUTHOR_EMAIL": "aak@localhost",
+            "GIT_COMMITTER_NAME": "aak",
+            "GIT_COMMITTER_EMAIL": "aak@localhost",
+            "PATH": "/usr/bin:/bin",
+        },
+    )
+    # Reload the engine with the new config.
+    eng = Engine(eng.root)
+    eng.home.mkdir(parents=True, exist_ok=True)
+
+    # Run attempt_step with a check that always rejects (forces multiple attempts).
+    def always_reject(base, changed):
+        raise Reject("always reject")
+
+    eng.attempt_step("test-step", "implement", "do something", always_reject, tries=3)
+
+    # Verify io_thrash_detected event appeared (file written same content 2+ times).
+    events = eng.read_events()
+    thrash_events = [e for e in events if e.get("kind") == "io_thrash_detected"]
+    assert len(thrash_events) >= 1, "io_thrash_detected should fire on repeated writes"
+    assert thrash_events[0]["files"] == ["src/test.py"]

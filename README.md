@@ -44,6 +44,7 @@ Requirements: Python 3.11+, git, and a local coding agent that can edit files an
 | `aak feedback` | process user feedback from `docs/feedback.jsonl` |
 | `aak reflect` | analyze run events and extract lessons |
 | `aak gates` | run the project's gates and canaries once |
+| `aak visual-oracle` | run pixel checks from `docs/visual-rules.json` |
 | `aak doctor` | list tools on this machine into `docs/tools.md` |
 | `aak install` | install skills and personas into `~/.agents/` |
 | `aak serve` / `aak mcp` | HTTP API / MCP server |

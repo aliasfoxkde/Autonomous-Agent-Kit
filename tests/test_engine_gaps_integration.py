@@ -17,7 +17,7 @@ from aak.engine import Engine
 
 # ---------- extended fake agent with more modes ----------
 FAKE_EXTENDED = r"""
-import json, pathlib, sys
+import json, pathlib, re, sys
 text = sys.stdin.read()
 step = text.split("# YOUR STEP\n")[1] if "# YOUR STEP\n" in text else text
 rejected = "PREVIOUS ATTEMPT WAS REJECTED" in text
@@ -27,6 +27,30 @@ def w(path, body):
     P(path).write_text(body)
 mode = sys.argv[1] if len(sys.argv) > 1 else "happy"
 
+def content_for(path, kind):
+    m = re.search(r"(calc|mul)", path)
+    mod = m.group(1) if m else "calc"
+    if mod == "mul":
+        if kind == "test":
+            return "import unittest\nfrom src.mul import mul\nclass T(unittest.TestCase):\n    def test_mul(self): self.assertEqual(mul(2,3),6)\n"
+        return "def mul(a, b):\n    return a * b\n"
+    if kind == "test":
+        return "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n"
+    return "def add(a, b):\n    return a + b\n"
+
+def think_plan_for(tid):
+    if tid == "T-002":
+        return ("## Understanding\nThis ticket asks me to implement a multiply function that returns the product of two numbers.\n"
+                "## Approach\nI will write a simple function that multiplies a and b and returns the result.\n"
+                "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
+                "## Test strategy\nI will test mul(2,3) equals 6 and mul(0,0) equals 0 to cover boundary cases.\n"
+                "## Done when\nThe test command passes and mul(2,3) returns 6.\n")
+    return ("## Understanding\nThis ticket asks me to implement an add function that returns the sum of two numbers.\n"
+            "## Approach\nI will write a simple function that adds a and b and returns the result.\n"
+            "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
+            "## Test strategy\nI will test add(2,3) equals 5 and add(0,0) equals 0 to cover boundary cases.\n"
+            "## Done when\nThe test command passes and add(2,3) returns 5.\n")
+
 if step.startswith("Read docs/idea.md and write docs/intake.md autonomously"):
     names = ["Goal","Users","Must have","Out of scope","Stack and platforms","Constraints",
              "Definition of done","References and permissions","Decisions","Assumptions"]
@@ -34,7 +58,10 @@ if step.startswith("Read docs/idea.md and write docs/intake.md autonomously"):
 elif step.startswith("Read docs/intake.md. Write"):
     w("docs/research.md", "## Questions\nq\n## Findings\n- ok `python -V`\n")
 elif step.startswith("Write docs/spec.md"):
-    w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n")
+    if mode == "two_tickets":
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n- R-002: multiply\n  Accept: mul(2,3) is 6\n")
+    else:
+        w("docs/spec.md", "- R-001: add\n  Accept: add(2,3) is 5\n")
 elif step.startswith("Write docs/design.md"):
     w("docs/design.md", "".join(f"## {n}\nx\n" for n in ["Modules","Interfaces","Data","Errors","Determinism","Reuse","Testing"]))
 elif step.startswith("Create the project"):
@@ -59,25 +86,33 @@ elif step.startswith("Write docs/tickets.json"):
         w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
             "files":["src/calc.py"],"tests":["tests/test_calc.py"],
             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
+    elif mode == "two_tickets":
+        # Two conflict-free tickets so the parallel wave runs both concurrently.
+        w("docs/tickets.json", json.dumps([
+            {"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
+             "files":["src/calc.py"],"tests":["tests/test_calc.py"],
+             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]},
+            {"id":"T-002","title":"multiply","goal":"multiply two numbers","requirements":["R-002"],
+             "files":["src/mul.py"],"tests":["tests/test_mul.py"],
+             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_mul',"depends":[]}]))
     else:
         w("docs/tickets.json", json.dumps([{"id":"T-001","title":"add","goal":"add two numbers","requirements":["R-001"],
             "files":["src/calc.py"],"tests":["tests/test_calc.py"],
             "test_cmd":f'{sys.executable} -B -m unittest -q tests.test_calc',"depends":[]}]))
 elif step.startswith("Read docs/tickets.json"):
     # Always write valid escalations to pass the delusional check.
-    w("docs/escalations.json", json.dumps([{"id":"T-001","mode":"leap","target":"make it 1000x faster",
-        "invariant":"every locked test and gate still passes",
-        "proof":"the benchmark command reports 100x the baseline"}]))
+    esc = lambda tid: {"id": tid, "mode": "leap", "target": "make it 1000x faster",
+                       "invariant": "every locked test and gate still passes",
+                       "proof": "the benchmark command reports 100x the baseline"}
+    ids = ["T-001", "T-002"] if mode == "two_tickets" else ["T-001"]
+    w("docs/escalations.json", json.dumps([esc(t) for t in ids]))
 elif step.startswith("Read the ticket brief below"):
+    m = re.search(r"docs/think/(T-\d{3}[a-z]?)\.md", step)
+    tid = m.group(1) if m else "T-001"
     if mode == "think_thin":
-        w("docs/think/T-001.md", "## Understanding\nshort\n## Approach\nshort\n## Risks\nshort\n## Test strategy\nshort\n## Done when\nshort\n")
+        w(f"docs/think/{tid}.md", "## Understanding\nshort\n## Approach\nshort\n## Risks\nshort\n## Test strategy\nshort\n## Done when\nshort\n")
     else:
-        w("docs/think/T-001.md",
-          "## Understanding\nThis ticket asks me to implement an add function that returns the sum of two numbers.\n"
-          "## Approach\nI will write a simple function that adds a and b and returns the result.\n"
-          "## Risks\nThe main risk is integer overflow for very large numbers, but the tests do not cover that.\n"
-          "## Test strategy\nI will test add(2,3) equals 5 and add(0,0) equals 0 to cover boundary cases.\n"
-          "## Done when\nThe test command passes and add(2,3) returns 5.\n")
+        w(f"docs/think/{tid}.md", think_plan_for(tid))
 elif step.startswith("Write ONLY"):
     if mode == "no_tests":
         pass  # Write nothing -> red gate rejects
@@ -87,7 +122,9 @@ elif step.startswith("Write ONLY"):
         # Write tests that are vacuous (always pass) to trigger verify_success rejection.
         w("tests/test_calc.py", "import unittest\nclass T(unittest.TestCase):\n    def test_add(self): self.assertTrue(True)\n")
     else:
-        w("tests/test_calc.py", "import unittest\nfrom src.calc import add\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2,3),5)\n")
+        m = re.search(r"tests: \['([^']+)'\]", step)
+        test_file = m.group(1) if m else "tests/test_calc.py"
+        w(test_file, content_for(test_file, "test"))
 elif step.startswith("Make the locked"):
     if mode == "broken_impl":
         w("src/calc.py", "def add(a, b):\n    return a - b\n")
@@ -107,21 +144,25 @@ elif step.startswith("Make the locked"):
         # Write implementation that will trigger multiple review rounds.
         w("src/calc.py", "def add(a, b):\n    return a + b\n")
     else:
-        w("src/calc.py", "def add(a, b):\n    return a + b\n")
+        m = re.search(r"files: \['([^']+)'\]", step)
+        impl_file = m.group(1) if m else "src/calc.py"
+        w(impl_file, content_for(impl_file, "impl"))
 elif step.startswith("Review"):
+    m = re.search(r"docs/reviews/(T-\d{3}[a-z]?)\.md", step)
+    tid = m.group(1) if m else "T-001"
     if mode == "review_changes":
-        w("docs/reviews/T-001.md", "The implementation has issues.\nVERDICT: CHANGES\n")
+        w(f"docs/reviews/{tid}.md", "The implementation has issues.\nVERDICT: CHANGES\n")
     elif mode == "review_invalid_verdict":
         # Write review with invalid verdict (not PASS or CHANGES).
-        w("docs/reviews/T-001.md", "The implementation is unclear.\nVERDICT: MAYBE\n")
+        w(f"docs/reviews/{tid}.md", "The implementation is unclear.\nVERDICT: MAYBE\n")
     elif mode == "review_rounds":
         # First round: CHANGES, second round: PASS.
         if rejected:
-            w("docs/reviews/T-001.md", "Fixed the issues.\nVERDICT: PASS\n")
+            w(f"docs/reviews/{tid}.md", "Fixed the issues.\nVERDICT: PASS\n")
         else:
-            w("docs/reviews/T-001.md", "The implementation has issues.\nVERDICT: CHANGES\n")
+            w(f"docs/reviews/{tid}.md", "The implementation has issues.\nVERDICT: CHANGES\n")
     else:
-        w("docs/reviews/T-001.md", "ok\nVERDICT: PASS\n")
+        w(f"docs/reviews/{tid}.md", "ok\nVERDICT: PASS\n")
 elif step.startswith("Audit the project"):
     if mode == "audit_edit":
         # Edit existing ticket (triggers rejection).
@@ -266,19 +307,23 @@ def test_vacuous_test_rejected(integration_project_ext):
 # ---------- engine.py 976: gates changing files ----------
 def test_gates_changing_files_rejected(integration_project_ext, monkeypatch):
     """build_ticket rejects when gates change files (line 976)."""
-    # Monkeypatch run_gates to change a file.
+    # Monkeypatch run_gates to change a file with unique content each call, so
+    # the scaffold commit (counter=1) differs from the build-phase write (counter=2)
+    # and the green gate's changed(base) != changed check fires.
     original_run_gates = gates.run_gates
+    call_count = {"n": 0}
 
     def fake_run_gates(root, config):
-        # Change a file to trigger the rejection.
-        (root / "src" / "changed_by_gates.py").write_text("# changed\n")
+        call_count["n"] += 1
+        (root / "src" / "changed_by_gates.py").write_text(f"# changed {call_count['n']}\n")
         return original_run_gates(root, config)
 
     monkeypatch.setattr(gates, "run_gates", fake_run_gates)
-    _run_to_build_ext(integration_project_ext, mode="gates_change_files")
-    # The ticket should not be done because gates changed files.
-    # We can't easily check the status, but we can verify the build completed.
-    assert True
+    engine = _run_to_build_ext(integration_project_ext, mode="gates_change_files")
+    status = engine.state["tickets"].get("T-001", {}).get("status")
+    assert status != "done"
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "Running the gates changed tracked or new files" in log
 
 
 # ---------- engine.py 984-990: aegis enforcement ----------
@@ -378,10 +423,18 @@ def test_opencodifier_risk_rating_appended(integration_project_ext, monkeypatch)
 # ---------- engine.py 1100: review invalid verdict ----------
 def test_review_invalid_verdict_rejected(integration_project_ext):
     """review rejects when verdict is not PASS or CHANGES (line 1100)."""
-    _run_to_build_ext(integration_project_ext, mode="review_invalid_verdict")
-    # The review should have been rejected.
-    # We can't easily check the status, but we can verify the build completed.
-    assert True
+    engine = _run_to_build_ext(integration_project_ext, mode="review_invalid_verdict")
+    events = engine.read_events()
+    # The review step was rejected because the verdict was invalid (tries=2 per round).
+    review_rejections = [
+        e for e in events if e.get("kind") == "step_rejected" and e.get("step") == "T-001-review"
+    ]
+    assert len(review_rejections) >= 2, "review step should be rejected for invalid verdict"
+    # The ticket has open_review set (review findings remain open after all rounds).
+    open_review = engine.state["tickets"].get("T-001", {}).get("open_review")
+    assert open_review, "open_review should be set when review never passes"
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "review findings remain open" in log
 
 
 # ---------- engine.py 1130-1131: split produces < 2 tickets ----------
@@ -397,7 +450,6 @@ def test_split_produces_fewer_than_two_tickets(integration_project_ext):
 # ---------- engine.py 1196: schedule_wave returns empty wave ----------
 def test_schedule_wave_empty_wave(integration_project_ext, monkeypatch):
     """build returns when schedule_wave returns empty wave (line 1196)."""
-    # Monkeypatch schedule_wave to return empty wave.
     from aak import scheduler
 
     monkeypatch.setattr(
@@ -409,33 +461,39 @@ def test_schedule_wave_empty_wave(integration_project_ext, monkeypatch):
     engine.grill()
     engine.plan()
     engine.build()
-    # The build should return early.
-    assert True
+    # The build returned early: no tickets were built or completed.
+    events = engine.read_events()
+    done_events = [e for e in events if e.get("kind") == "ticket_done"]
+    assert len(done_events) == 0
+    for s in engine.state["tickets"].values():
+        assert s.get("status") != "done"
 
 
 # ---------- engine.py 1207-1220: parallel wave enabled ----------
 def test_parallel_wave_enabled(integration_project_ext):
     """build runs parallel wave when enabled and len(wave) > 1 (lines 1207-1220)."""
-    # Enable parallel enforcement.
     toml = (integration_project_ext / "aak.toml").read_text()
     toml = toml.replace("parallel = false", "parallel = true\nmax_parallel_workers = 2")
     (integration_project_ext / "aak.toml").write_text(toml)
 
-    _run_to_build_ext(integration_project_ext, mode="happy")
-    # The parallel wave should have been executed.
-    # We can't directly check, but we can verify the build completed.
-    assert True
+    engine = _run_to_build_ext(integration_project_ext, mode="two_tickets")
+    events = engine.read_events()
+    parallel_events = [e for e in events if e.get("kind") == "parallel_wave"]
+    assert len(parallel_events) == 1, "parallel_wave event should fire with 2 tickets"
+    assert parallel_events[0]["tickets"] == ["T-001", "T-002"]
+    # Both tickets completed in parallel.
+    done_events = [e for e in events if e.get("kind") == "ticket_done"]
+    assert len(done_events) == 2
+    assert all(e.get("parallel") for e in done_events)
 
 
 # ---------- engine.py 1252-1258: _build_wave_parallel worktree add fails ----------
 def test_build_wave_parallel_worktree_add_fails(integration_project_ext, monkeypatch):
     """_build_wave_parallel falls back to sequential when worktree add fails (lines 1252-1258)."""
-    # Enable parallel enforcement.
     toml = (integration_project_ext / "aak.toml").read_text()
     toml = toml.replace("parallel = false", "parallel = true\nmax_parallel_workers = 2")
     (integration_project_ext / "aak.toml").write_text(toml)
 
-    # Monkeypatch git to raise RuntimeError on worktree add.
     from aak import engine as engine_module
 
     original_git = engine_module.git
@@ -447,20 +505,24 @@ def test_build_wave_parallel_worktree_add_fails(integration_project_ext, monkeyp
 
     monkeypatch.setattr(engine_module, "git", fake_git)
 
-    _run_to_build_ext(integration_project_ext, mode="happy")
-    # The build should fall back to sequential.
-    assert True
+    engine = _run_to_build_ext(integration_project_ext, mode="two_tickets")
+    # Both tickets completed (via sequential fallback).
+    events = engine.read_events()
+    done_events = [e for e in events if e.get("kind") == "ticket_done"]
+    assert len(done_events) == 2
+    # No parallel worktree directories should remain.
+    assert not list(integration_project_ext.glob(".aak-parallel-*"))
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "falling back to sequential" in log
 
 
 # ---------- engine.py 1302-1311: _remove_worktree retry/prune/rmtree fallback ----------
 def test_remove_worktree_retry_fallback(integration_project_ext, monkeypatch):
     """_remove_worktree retries and falls back to rmtree (lines 1302-1311)."""
-    # Enable parallel enforcement.
     toml = (integration_project_ext / "aak.toml").read_text()
     toml = toml.replace("parallel = false", "parallel = true\nmax_parallel_workers = 2")
     (integration_project_ext / "aak.toml").write_text(toml)
 
-    # Monkeypatch git to raise RuntimeError on worktree remove.
     from aak import engine as engine_module
 
     original_git = engine_module.git
@@ -472,31 +534,36 @@ def test_remove_worktree_retry_fallback(integration_project_ext, monkeypatch):
 
     monkeypatch.setattr(engine_module, "git", fake_git)
 
-    _run_to_build_ext(integration_project_ext, mode="happy")
-    # The worktree should be removed via fallback.
-    assert True
+    engine = _run_to_build_ext(integration_project_ext, mode="two_tickets")
+    # Both tickets completed.
+    events = engine.read_events()
+    done_events = [e for e in events if e.get("kind") == "ticket_done"]
+    assert len(done_events) == 2
+    # Worktree directories were removed via rmtree fallback (git worktree remove failed).
+    assert not list(integration_project_ext.glob(".aak-parallel-*"))
 
 
 # ---------- engine.py 1363: _merge_wave_results merge succeeds ----------
 def test_merge_wave_results_merge_succeeds(integration_project_ext):
     """_merge_wave_results logs when merge succeeds (line 1363)."""
-    # Enable parallel enforcement.
     toml = (integration_project_ext / "aak.toml").read_text()
     toml = toml.replace("parallel = false", "parallel = true\nmax_parallel_workers = 2")
     (integration_project_ext / "aak.toml").write_text(toml)
 
-    _run_to_build_ext(integration_project_ext, mode="happy")
-    # The merge should have been attempted.
-    # We can't directly check the log, but we can verify the build completed.
-    assert True
+    engine = _run_to_build_ext(integration_project_ext, mode="two_tickets")
+    log = (engine.home / "aak.log").read_text(encoding="utf-8")
+    assert "T-001: merged into main worktree" in log
+    assert "T-002: merged into main worktree" in log
 
 
 # ---------- engine.py 1377: audit existing tickets edited ----------
 def test_audit_existing_tickets_edited_rejected(integration_project_ext):
     """audit rejects when existing tickets are edited (line 1377)."""
     engine = _run_to_build_ext(integration_project_ext, mode="audit_edit")
-    # The audit should be rejected.
-    # We can't directly trigger audit, but we can verify the build completed.
     engine.audit()
-    # Verify audit completed.
-    assert True
+    # The audit ran once but did not add tickets (the edit was rejected).
+    assert engine.state["audits"] == 1
+    # The existing ticket goal was not changed (rejection reverted the edit).
+    tickets_data = json.loads((engine.root / "docs/tickets.json").read_text())
+    t001 = next(t for t in tickets_data if t["id"] == "T-001")
+    assert t001["goal"] == "add two numbers"

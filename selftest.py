@@ -295,6 +295,7 @@ def compute_cache_key(mode):
         "aak/cache.py",
         "aak/scheduler.py",
         "aak/validate.py",
+        "aak/oracle.py",
     ]:
         p = HERE / path
         if p.exists():
