@@ -644,6 +644,16 @@ def main(argv=None):
     sub.add_parser(
         "visual-check", help="run visual quality checks (contrast, accessibility, layout)"
     )
+    p_oracle = sub.add_parser(
+        "visual-oracle", help="run the visual oracle: pixel checks from docs/visual-rules.json"
+    )
+    p_oracle.add_argument("--path", help="project directory (default: cwd)")
+    p_oracle.add_argument("--rules", help="rules file (default: docs/visual-rules.json)")
+    p_oracle.add_argument(
+        "--screenshot",
+        action="append",
+        help="screenshot to check (repeatable; default: auto-collect evidence dirs)",
+    )
     args = parser.parse_args(argv)
     command = args.command or "status"
 
@@ -706,6 +716,38 @@ def main(argv=None):
                 print(f"  - {issue}")
             if len(result["issues"]) > 20:
                 print(f"  ... and {len(result['issues']) - 20} more")
+        return 0 if result["pass"] else 1
+    if command == "visual-oracle":
+        from . import oracle
+
+        root = pathlib.Path(
+            args.path if hasattr(args, "path") and getattr(args, "path", None) else "."
+        ).resolve()
+        try:
+            rules = oracle.load_rules(root, args.rules)
+            result = oracle.run_oracle(root, rules=rules, screenshots=args.screenshot)
+        except oracle.OracleUnavailable as e:
+            print(f"VISUAL ORACLE UNAVAILABLE: {e}")
+            return 1
+        except ValueError as e:
+            print(f"VISUAL RULES INVALID: {e}")
+            return 1
+        if result["skipped"]:
+            print("No visual rules (docs/visual-rules.json); nothing to measure.")
+            return 0
+        verdict = "PASSED" if result["pass"] else "FAILED"
+        print(
+            f"VISUAL ORACLE {verdict}: {len(result['checks'])} check(s) "
+            f"on {len(result['screenshots'])} screenshot(s)"
+        )
+        for check in result["checks"]:
+            mark = "PASS" if check["pass"] else "FAIL"
+            print(
+                f"  [{mark}] {check['screenshot']}: {check['name']} "
+                f"measured {check['measured']} vs {check['threshold']}"
+            )
+        for error in result["errors"]:
+            print(f"  [ERROR] {error}")
         return 0 if result["pass"] else 1
     if command == "feedback":
         root = pathlib.Path(

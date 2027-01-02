@@ -935,12 +935,16 @@ class Engine:
             config = gates.load_gates(self.root)
             gates.run_gates(self.root, config)
             gates.canaries(self.root, config)
+            gates.visual_oracle(self.root)
 
         self.stage(
             "scaffold",
             "scaffold",
             "Create the project skeleton in docs/design.md and aak.gates.toml. "
-            "Every gate must pass now and must fail on its canary.",
+            "Every gate must pass now and must fail on its canary. "
+            "If the project has visual requirements, add docs/visual-rules.json "
+            "with measurable pixel checks (see the visual oracle) and a reference "
+            "screenshot in docs/evidence/.",
             scaffold_ok,
         )
         config = gates.load_gates(self.root)
@@ -1083,6 +1087,7 @@ class Engine:
                     if not is_real:
                         raise Reject(f"Test pass is vacuous: {reason}")
             gates.run_gates(self.work_root, config)
+            gates.visual_oracle(self.work_root)
             self.locked_ok()
             if self.changed(base) != changed:
                 raise Reject(
@@ -1779,6 +1784,7 @@ class Engine:
             config = gates.load_gates(self.root)
             gates.run_gates(self.root, config)
             gates.canaries(self.root, config)
+            gates.visual_oracle(self.root)
             self.locked_ok()
             final = "PASS"
         except Reject as e:
