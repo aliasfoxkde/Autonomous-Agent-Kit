@@ -256,15 +256,30 @@ class TestParallelExecutionCoverage:
         eng._build_one_sequential = mock_build_one
 
         result = eng._build_wave_parallel(wave, wave_groups, tickets, status, 1)
-        # Result is None when the wave completes (no return value)
-        assert result is None
+        # The wave completed; the caller must not rebuild sequentially.
+        assert result is True
 
 
 class TestResourceSchedulingCoverage:
-    def test_resource_capacity_event(self, engine_project):
-        # The build method should emit resource_capacity events
-        # This is tested indirectly through the build process
-        assert True
+    def test_resource_capacity_event(self, engine_project, state_home):
+        """build emits resource_capacity event when a wave is scheduled."""
+        import contextlib
+
+        from aak.core import Reject
+
+        eng = Engine(engine_project)
+        eng.home.mkdir(parents=True, exist_ok=True)
+        # The event fires before build_ticket calls load_gates; the fixture has no
+        # aak.gates.toml, so build_ticket raises Reject after the event is emitted.
+        with contextlib.suppress(Reject):
+            eng.build()
+        events = eng.read_events()
+        capacity_events = [e for e in events if e.get("kind") == "resource_capacity"]
+        assert len(capacity_events) >= 1, "resource_capacity event should fire"
+        # Verify expected fields are present.
+        e = capacity_events[0]
+        assert "capacity" in e
+        assert "load1" in e
 
 
 class TestReportGenerationCoverage:

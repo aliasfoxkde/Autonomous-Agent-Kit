@@ -12,6 +12,7 @@ Every step must pass checks written in code. No model opinions, no vibes.
 - **Protected files** — the driver, skills, gates, and config are locked; changing them is rejected. → [Gates and Checks](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Gates-and-Checks)
 - **Canaries** — every gate must fail on a planted defect; a gate that cannot fail proves nothing. → [Gates and Checks](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Gates-and-Checks)
 - **Dependency audit** — the scaffold skill configures an audit gate (pip-audit, npm audit, cargo audit) so vulnerable dependencies are caught at build time. → [Gates and Checks](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Gates-and-Checks)
+- **Visual oracle** — pixel checks (brightness, hue, edges, histogram distance) from `docs/visual-rules.json` verify visual requirements against a reference screenshot. → [Visual Oracle](https://github.com/aliasfoxkde/Autonomous-Agent-Kit/wiki/Visual-Oracle)
 
 ## Enforcement
 

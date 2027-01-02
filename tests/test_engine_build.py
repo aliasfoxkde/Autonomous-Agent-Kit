@@ -741,5 +741,5 @@ def test_build_wave_parallel_success(beng, monkeypatch):
     groups = [[{"id": "T-001"}], [{"id": "T-002"}]]  # Groups contain ticket dicts, not string IDs
     status = {}
     result = beng._build_wave_parallel(wave, groups, wave, status, 0)
-    assert result is None  # returns None (falsy) only on refusal; success path returns None too
+    assert result is True  # completion signal; the caller must not rebuild sequentially
     assert sorted(built) == ["T-001", "T-002"]

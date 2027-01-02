@@ -35,7 +35,7 @@ docker run -v $(pwd)/projects:/app/projects aak python aak.py --help
 python selftest.py
 ```
 
-This runs 19 checks with a fake agent, no model needed. All should pass.
+This runs 28 checks with a fake agent, no model needed. All should pass.
 
 ---
 

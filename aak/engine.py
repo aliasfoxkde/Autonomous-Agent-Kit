@@ -1365,7 +1365,13 @@ class Engine:
         results = {}
 
         def build_in_worktree(ticket, group_idx):
-            """Build one ticket in an isolated worktree. Returns (tid, success)."""
+            """Build one ticket in an isolated worktree.
+
+            Returns (tid, success), or (tid, None) when the worktree could not be
+            created: the caller then builds that ticket sequentially in the main
+            worktree. Running the fallback inside the worker thread would race on
+            the shared git index and on each other's scope gates.
+            """
             tid = ticket["id"]
             worktree = self.project / f".aak-parallel-{tid}"
             branch = f"aak/parallel-{tid}"
@@ -1378,7 +1384,7 @@ class Engine:
                     git(self.project, "worktree", "add", "-q", "-f", str(worktree), branch)
                 except RuntimeError:
                     self.log(f"{tid}: parallel worktree failed; falling back to sequential")
-                    return tid, self._build_one_sequential(ticket, tickets, status, max_retries)
+                    return tid, None
 
             # Point this thread at the worktree.
             self._local.root = worktree
@@ -1403,12 +1409,20 @@ class Engine:
                 tid, success = future.result()
                 results[tid] = success
 
+        # Sequential fallback for tickets whose worktree failed, one at a time in
+        # the main worktree (concurrent fallbacks would race on the git index).
+        for ticket in wave:
+            tid = ticket["id"]
+            if results.get(tid) is None:
+                results[tid] = self._build_one_sequential(ticket, tickets, status, max_retries)
+
         # Record results.
         for tid, success in results.items():
             if success:
                 status.setdefault(tid, {}).update(status="done", commit=self.head())
                 self.log(f"{tid}: DONE (parallel)")
                 self.event("ticket_done", ticket=tid, parallel=True)
+        return True
 
     def _remove_worktree(self, worktree):
         """Remove a parallel worktree directory, retrying and pruning stale entries.
